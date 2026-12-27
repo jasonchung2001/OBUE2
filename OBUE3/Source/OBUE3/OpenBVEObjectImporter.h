@@ -189,6 +189,7 @@ private:
     TMap<FString, double> TextureRequestLastSentSeconds;
     TMap<FString, int32> TextureRequestAttempts;
     TSet<FString> TextureRequestsRequirePixels;
+    TSet<FString> FallbackTextureRequestedIds;
     TSet<FString> FailedTextureIds;
     static constexpr double TextureRequestTimeoutSeconds = 10.0;
     static constexpr int32 MaxTextureRequestAttempts = 3;
