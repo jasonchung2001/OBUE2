@@ -64,25 +64,6 @@ namespace OpenBve
 			}
 		}
 
-		private static void LogSnapshotDiagnostics(string message)
-		{
-			try
-			{
-				string path = Path.Combine(
-					Path.GetTempPath(),
-					"OpenBVE_SnapshotDiagnostics.log");
-
-				File.AppendAllText(
-					path,
-					DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") +
-					" " + message + Environment.NewLine);
-			}
-			catch
-			{
-				// Diagnostic logging must not interrupt the simulation.
-			}
-		}
-
 		private static readonly object StateLock = new object();
 
 		private static bool hasLoggedPanelDiagnostics;
@@ -160,26 +141,6 @@ namespace OpenBve
 	MeshIds = new Dictionary<StaticObject, int>();
 
 		private static int NextMeshId = 0;
-
-		// Train instance IDs are assigned from their structural location in the
-		// consist, not their current position in the exported active-object list.
-		private static readonly object TrainInstanceIdLock = new object();
-		private static readonly Dictionary<string, int> TrainInstanceIds = new Dictionary<string, int>();
-		private static int NextTrainInstanceId = 1;
-
-		private static int GetTrainInstanceId(int carIndex, CarSectionType sectionType, int groupIndex, int elementIndex)
-		{
-			string key = carIndex + ":" + (int)sectionType + ":" + groupIndex + ":" + elementIndex;
-			lock (TrainInstanceIdLock)
-			{
-				if (!TrainInstanceIds.TryGetValue(key, out int instanceId))
-				{
-					instanceId = NextTrainInstanceId++;
-					TrainInstanceIds.Add(key, instanceId);
-				}
-				return instanceId;
-			}
-		}
 
 		private class TextureExportData
 		{
@@ -973,8 +934,9 @@ namespace OpenBve
 				}
 				catch (Exception ex)
 				{
-					System.Diagnostics.Debug.WriteLine(
-						"OpenBVE IPC error: " + ex);
+					File.AppendAllText(
+						Path.Combine(Path.GetTempPath(), "OpenBVE_IpcError.log"),
+						DateTime.Now.ToString("HH:mm:ss.fff") + " " + ex + Environment.NewLine);
 				}
 				finally
 				{
@@ -1011,10 +973,8 @@ namespace OpenBve
 
 			if (request.Type == "ping")
 			{
-				LogSnapshotDiagnostics("[IPC REGISTRY] PING before reset | Meshes=" + MeshIds.Count + " | NextMeshId=" + NextMeshId);
 				ResetMeshRegistry();
 				ResetTextureRegistry();
-				LogSnapshotDiagnostics("[IPC REGISTRY] PING after reset | Meshes=" + MeshIds.Count + " | NextMeshId=" + NextMeshId);
 				return new IpcResponse
 				{
 					Type = "pong",
@@ -1076,40 +1036,24 @@ namespace OpenBve
 
 			if (request.Type == "getStaticObjectSnapshot")
 			{
-				StaticObjectSnapshot snapshot = null;
-				bool rendererAvailable = Program.Renderer != null;
-
-				if (rendererAvailable)
-				{
-					// Keep the renderer's object lists and visibility map stable while
-					// the IPC thread copies mesh, material, texture and transform data.
-					// JSON serialization and pipe transmission happen after this lock
-					// has been released.
-					lock (Program.Renderer.VisibilityUpdateLock)
-					{
-						LogSnapshotDiagnostics("[IPC REGISTRY] SCENERY request before build | Meshes=" + MeshIds.Count + " | NextMeshId=" + NextMeshId);
-						snapshot = BuildObjectSnapshot(Program.Renderer.StaticObjectStates, true);
-						LogSnapshotDiagnostics("[IPC REGISTRY] SCENERY request after build | Meshes=" + MeshIds.Count + " | NextMeshId=" + NextMeshId +
-							" | Definitions=" + (snapshot == null || snapshot.MeshDefinitions == null ? -1 : snapshot.MeshDefinitions.Count) +
-							" | Instances=" + (snapshot == null || snapshot.Instances == null ? -1 : snapshot.Instances.Count));
-					}
-				}
-
 				return new IpcResponse
 				{
 					Type = "staticObjectSnapshot",
-					Status = rendererAvailable ? "ok" : "unavailable",
-					StaticObjects = snapshot
+					Status = Program.Renderer == null ? "unavailable" : "ok",
+					StaticObjects = Program.Renderer == null
+						? null
+						: BuildObjectSnapshot(
+							Program.Renderer.StaticObjectStates,
+							true)
 				};
 			}
 
 			if (request.Type == "getTrainObjectSnapshot")
 			{
 				HashSet<ObjectState> interiorObjects;
-				Dictionary<ObjectState, int> stableInstanceIds;
 
 				List<ObjectState> objects =
-					GetActiveTrainObjects(out interiorObjects, out stableInstanceIds);
+					GetActiveTrainObjects(out interiorObjects);
 
 				int interiorCount = 0;
 
@@ -1132,7 +1076,7 @@ namespace OpenBve
 					Environment.NewLine);
 
 				StaticObjectSnapshot snapshot =
-					BuildObjectSnapshot(objects, false, interiorObjects, stableInstanceIds);
+					BuildObjectSnapshot(objects, false, interiorObjects);
 
 				int exportedInteriorCount = snapshot.Instances.Count(
 					instance => instance.IsInterior);
@@ -1688,12 +1632,10 @@ namespace OpenBve
 		}
 
 		private static List<ObjectState> GetActiveTrainObjects(
-			out HashSet<ObjectState> interiorObjects,
-			out Dictionary<ObjectState, int> stableInstanceIds)
+	out HashSet<ObjectState> interiorObjects)
 		{
 			var result = new List<ObjectState>();
 			interiorObjects = new HashSet<ObjectState>();
-			stableInstanceIds = new Dictionary<ObjectState, int>();
 
 			var train = TrainManagerBase.PlayerTrain;
 
@@ -1716,10 +1658,8 @@ namespace OpenBve
 					result,
 					interiorObjects,
 					car,
-					carIndex,
 					CarSectionType.Exterior,
-					false,
-					stableInstanceIds);
+					false);
 
 				int objectsBeforeInterior = result.Count;
 
@@ -1727,10 +1667,8 @@ namespace OpenBve
 					result,
 					interiorObjects,
 					car,
-					carIndex,
 					CarSectionType.Interior,
-					true,
-					stableInstanceIds);
+					true);
 
 				// Diagnose the driver's interior section once per application run.
 				if (!hasLoggedPanelDiagnostics &&
@@ -1834,10 +1772,8 @@ namespace OpenBve
 			List<ObjectState> result,
 			HashSet<ObjectState> interiorObjects,
 			CarBase car,
-			int carIndex,
 			CarSectionType sectionType,
-			bool isInterior,
-			Dictionary<ObjectState, int> stableInstanceIds)
+			bool isInterior)
 		{
 			if (!car.CarSections.TryGetValue(
 				sectionType,
@@ -1854,11 +1790,7 @@ namespace OpenBve
 				result,
 				interiorObjects,
 				section.Groups[0],
-				isInterior,
-				carIndex,
-				sectionType,
-				0,
-				stableInstanceIds);
+				isInterior);
 
 			// Only the currently selected additional group is active.
 			int additionalGroup = section.CurrentAdditionalGroup + 1;
@@ -1871,11 +1803,7 @@ namespace OpenBve
 					result,
 					interiorObjects,
 					section.Groups[additionalGroup],
-					isInterior,
-					carIndex,
-					sectionType,
-					additionalGroup,
-					stableInstanceIds);
+					isInterior);
 			}
 		}
 
@@ -1883,20 +1811,15 @@ namespace OpenBve
 			List<ObjectState> result,
 			HashSet<ObjectState> interiorObjects,
 			ElementsGroup group,
-			bool isInterior,
-			int carIndex,
-			CarSectionType sectionType,
-			int groupIndex,
-			Dictionary<ObjectState, int> stableInstanceIds)
+			bool isInterior)
 		{
 			if (group == null || group.Elements == null)
 			{
 				return;
 			}
 
-			for (int elementIndex = 0; elementIndex < group.Elements.Length; elementIndex++)
+			foreach (var element in group.Elements)
 			{
-				var element = group.Elements[elementIndex];
 				if (element == null || element.CurrentState < 0)
 				{
 					continue;
@@ -1909,8 +1832,6 @@ namespace OpenBve
 					state.Prototype.Mesh != null)
 				{
 					result.Add(state);
-					stableInstanceIds[state] = GetTrainInstanceId(
-						carIndex, sectionType, groupIndex, elementIndex);
 
 					if (isInterior)
 					{
@@ -1920,10 +1841,9 @@ namespace OpenBve
 			}
 		}
 		private static StaticObjectSnapshot BuildObjectSnapshot(
-		IEnumerable<ObjectState> states,
-		bool onlyVisible,
-		HashSet<ObjectState> interiorObjects = null,
-		Dictionary<ObjectState, int> stableInstanceIds = null)
+	IEnumerable<ObjectState> states,
+	bool onlyVisible,
+	HashSet<ObjectState> interiorObjects = null)
 		{
 			var result = new StaticObjectSnapshot
            {
@@ -1936,24 +1856,10 @@ namespace OpenBve
 			
 
 			int instanceId = 0;
-			int invalidMatrixCount = 0;
-			int matrixCount = 0;
-			int materialCount = 0;
-			int texturedMaterialCount = 0;
-			int alphaDisabledMaterialCount = 0;
-			int meshLookupDiagnostics = 0;
-
-			LogSnapshotDiagnostics("[IPC REGISTRY] BUILD START | Type=" + result.Type +
-				" | RegistryMeshes=" + MeshIds.Count + " | NextMeshId=" + NextMeshId);
 
 			foreach (ObjectState state in states)
 			{
 				int currentInstanceId = instanceId++;
-				if (state != null && stableInstanceIds != null &&
-					stableInstanceIds.TryGetValue(state, out int stableInstanceId))
-				{
-					currentInstanceId = stableInstanceId;
-				}
 
 				if (state == null)
 				{
@@ -1969,17 +1875,7 @@ namespace OpenBve
 				StaticObject prototype = state.Prototype;
 int meshId;
 
-				bool meshFound = MeshIds.TryGetValue(prototype, out meshId);
-				if (meshLookupDiagnostics < 5)
-				{
-					LogSnapshotDiagnostics("[IPC REGISTRY] " + result.Type +
-						" instance=" + currentInstanceId +
-						" | MeshLookup=" + (meshFound ? "HIT" : "MISS") +
-						" | MeshId=" + (meshFound ? meshId : NextMeshId) +
-						" | RegistryMeshes=" + MeshIds.Count);
-					meshLookupDiagnostics++;
-				}
-				if (!meshFound)
+				if (!MeshIds.TryGetValue(prototype, out meshId))
 				{
 					meshId = NextMeshId++;
 					MeshIds.Add(prototype, meshId);
@@ -2057,28 +1953,12 @@ Normal = new[] { faceVertex.Normal.X, faceVertex.Normal.Y, faceVertex.Normal.Z }
 							NighttimeTextureId = null,
 							LightMapTextureId = null
 						});
-						materialCount++;
-						if (material.DaytimeTexture != null || material.NighttimeTexture != null || material.LightMapTexture != null) texturedMaterialCount++;
-						if (((int)material.Flags & 16) != 0) alphaDisabledMaterialCount++;
 					}
 				
 	result.MeshDefinitions.Add(meshData);
 	               }
 
 var matrix = state.ModelMatrix;
-				matrixCount++;
-				if (double.IsNaN(matrix.Row0.X) || double.IsInfinity(matrix.Row0.X) ||
-					double.IsNaN(matrix.Row0.Y) || double.IsInfinity(matrix.Row0.Y) ||
-					double.IsNaN(matrix.Row0.Z) || double.IsInfinity(matrix.Row0.Z) ||
-					double.IsNaN(matrix.Row1.X) || double.IsInfinity(matrix.Row1.X) ||
-					double.IsNaN(matrix.Row1.Y) || double.IsInfinity(matrix.Row1.Y) ||
-					double.IsNaN(matrix.Row1.Z) || double.IsInfinity(matrix.Row1.Z) ||
-					double.IsNaN(matrix.Row2.X) || double.IsInfinity(matrix.Row2.X) ||
-					double.IsNaN(matrix.Row2.Y) || double.IsInfinity(matrix.Row2.Y) ||
-					double.IsNaN(matrix.Row2.Z) || double.IsInfinity(matrix.Row2.Z) ||
-					double.IsNaN(matrix.Row3.X) || double.IsInfinity(matrix.Row3.X) ||
-					double.IsNaN(matrix.Row3.Y) || double.IsInfinity(matrix.Row3.Y) ||
-					double.IsNaN(matrix.Row3.Z) || double.IsInfinity(matrix.Row3.Z)) invalidMatrixCount++;
 				
 				result.Instances.Add(new StaticObjectInstanceData
                {
@@ -2101,9 +1981,6 @@ IsInterior =
 				});
            }
 
-           LogSnapshotDiagnostics("[IPC SNAPSHOT BUILD] " + result.Type + " | Meshes=" + result.MeshDefinitions.Count + " | Instances=" + result.Instances.Count + " | Matrices=" + matrixCount + " | NonFiniteMatrices=" + invalidMatrixCount + " | Materials=" + materialCount + " | TexturedMaterials=" + texturedMaterialCount + " | DisableTextureAlpha=" + alphaDisabledMaterialCount);
-           LogSnapshotDiagnostics("[IPC REGISTRY] BUILD END | Type=" + result.Type +
-               " | RegistryMeshes=" + MeshIds.Count + " | NextMeshId=" + NextMeshId);
            return result;
        }
 
