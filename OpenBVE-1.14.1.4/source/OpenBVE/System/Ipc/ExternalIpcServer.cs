@@ -142,6 +142,11 @@ namespace OpenBve
 
 		private static int NextMeshId = 0;
 
+		// A new generation is created for every successful IPC handshake.
+			// Snapshot consumers use it to invalidate mesh IDs cached from an
+		// earlier connection (including an OpenBVE process restart).
+		private static string CurrentSessionId = Guid.NewGuid().ToString("N");
+
 		private class TextureExportData
 		{
 			public Texture SourceTexture
@@ -515,6 +520,12 @@ namespace OpenBve
 
 			[DataMember(Name = "message")]
 			public string Message
+			{
+				get; set;
+			}
+
+			[DataMember(Name = "sessionId")]
+			public string SessionId
 			{
 				get; set;
 			}
@@ -973,12 +984,17 @@ namespace OpenBve
 
 			if (request.Type == "ping")
 			{
+				// Each IPC connection starts a fresh, explicitly identified
+				// snapshot generation. Unreal will discard definitions from the
+				// previous generation before importing this connection's snapshot.
+				CurrentSessionId = Guid.NewGuid().ToString("N");
 				ResetMeshRegistry();
 				ResetTextureRegistry();
 				return new IpcResponse
 				{
 					Type = "pong",
 					Status = "ok",
+					SessionId = CurrentSessionId,
 					Message = "OpenBVE IPC server is running"
 				};
 			}
@@ -1040,6 +1056,7 @@ namespace OpenBve
 				{
 					Type = "staticObjectSnapshot",
 					Status = Program.Renderer == null ? "unavailable" : "ok",
+					SessionId = CurrentSessionId,
 					StaticObjects = Program.Renderer == null
 						? null
 						: BuildObjectSnapshot(
@@ -1093,6 +1110,7 @@ namespace OpenBve
 				{
 					Type = "trainObjectSnapshot",
 					Status = "ok",
+					SessionId = CurrentSessionId,
 					TrainObjects = snapshot
 				};
 			}
@@ -1364,7 +1382,7 @@ namespace OpenBve
 				{
 					lock (TextureLock)
 					{
-						string textureId = "texture_" + NextTextureId++;
+						string textureId = "texture_" + CurrentSessionId + "_" + NextTextureId++;
 
 						var data = new TextureExportData
 						{
@@ -1558,7 +1576,7 @@ namespace OpenBve
 					}
 
 					string textureId =
-						"texture_" + NextTextureId++;
+						"texture_" + CurrentSessionId + "_" + NextTextureId++;
 
 					string exportedTexturePath = texturePath;
 					string pixelsBase64 = null;
