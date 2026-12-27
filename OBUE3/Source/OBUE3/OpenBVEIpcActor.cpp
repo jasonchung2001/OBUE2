@@ -28,8 +28,10 @@ public:
     virtual uint32 Run() override
     {
 #if PLATFORM_WINDOWS
-        double LastSnapshotRequestTime = FPlatformTime::Seconds();
+        double LastSnapshotRequestTime = 0.0;
+        double LastStateRequestTime = 0.0;
         double LastTextureTelemetryTime = FPlatformTime::Seconds();
+        constexpr double StatePollIntervalSeconds = 0.5;
         int64 TotalTextureRequestsSent = 0;
         int64 TotalTextureResponseCharacters = 0;
         // Keep the worker and its queues alive across transient pipe failures.
@@ -150,23 +152,6 @@ public:
                     break;
                 }
 
-                const double StateRequestStartSeconds = FPlatformTime::Seconds();
-                FString StateResponse;
-                if (!SendRequest("{\"type\":\"getState\"}\n", StateResponse, 15.0))
-                {
-                    if (!bStopRequested)
-                    {
-                        UE_LOG(LogTemp, Error,
-                            TEXT("[OpenBVE IPC] State request failed; reconnecting."));
-                        bReconnectRequested = true;
-                    }
-                    break;
-                }
-
-                ResponseQueue.Enqueue(StateResponse);
-                const double StateRequestMs =
-                    (FPlatformTime::Seconds() - StateRequestStartSeconds) * 1000.0;
-
                 const bool bTextureQueueHasPendingRequests =
                     TextureRequestsQueuedCount.load(std::memory_order_relaxed) > 0;
                 const bool bTrainSnapshotDeferred =
@@ -200,6 +185,33 @@ public:
                         }
                         break;
                     }
+                }
+
+                // State responses contain the full car-state array. Poll them at a
+                // bounded rate and only after snapshot work has had first access
+                // to the pipe. Do not generate redundant car-state payloads while
+                // texture traffic is keeping the snapshot pipeline busy.
+                double StateRequestMs = 0.0;
+                if (!bTrainSnapshotDeferred &&
+                    CurrentTime - LastStateRequestTime >= StatePollIntervalSeconds)
+                {
+                    const double StateRequestStartSeconds = FPlatformTime::Seconds();
+                    FString StateResponse;
+                    if (!SendRequest("{\"type\":\"getState\"}\n", StateResponse, 15.0))
+                    {
+                        if (!bStopRequested)
+                        {
+                            UE_LOG(LogTemp, Error,
+                                TEXT("[OpenBVE IPC] State request failed; reconnecting."));
+                            bReconnectRequested = true;
+                        }
+                        break;
+                    }
+
+                    ResponseQueue.Enqueue(MoveTemp(StateResponse));
+                    StateRequestMs =
+                        (FPlatformTime::Seconds() - StateRequestStartSeconds) * 1000.0;
+                    LastStateRequestTime = FPlatformTime::Seconds();
                 }
 
                 const double TelemetryTime = FPlatformTime::Seconds();
@@ -633,10 +645,30 @@ void AOpenBVEIpcActor::Tick(float DeltaTime)
     }
 
     FString Response;
+    FString LatestStateResponse;
+    int32 SupersededStateResponses = 0;
 
+    // Keep only the newest car-state sample. Older queued samples are stale by
+    // definition and should not consume game-thread time during large imports.
     while (Worker->DequeueResponse(Response))
     {
-        ParseStateResponse(Response);
+        if (!LatestStateResponse.IsEmpty())
+        {
+            ++SupersededStateResponses;
+        }
+        LatestStateResponse = MoveTemp(Response);
+    }
+
+    if (!LatestStateResponse.IsEmpty())
+    {
+        ParseStateResponse(LatestStateResponse);
+    }
+
+    if (SupersededStateResponses > 0)
+    {
+        UE_LOG(LogTemp, Verbose,
+            TEXT("[OpenBVE IPC] Coalesced %d superseded car-state responses."),
+            SupersededStateResponses);
     }
 
     const double SnapshotHandoffStartSeconds = FPlatformTime::Seconds();
