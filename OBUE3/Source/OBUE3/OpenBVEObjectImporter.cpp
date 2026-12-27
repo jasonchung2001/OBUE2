@@ -648,8 +648,52 @@ FVector AOpenBVEObjectImporter::ConvertOpenBVENormal(const FVector& Value) const
 
 void AOpenBVEObjectImporter::ClearImportedObjects()
 {
-    // Clear scenery components
-    for (UProceduralMeshComponent* Component : ImportedComponents)
+    // Gather components from both owning arrays and instance maps before
+    // clearing any container. This also catches components that were registered
+    // in a map but not retained in the corresponding array.
+    TSet<UProceduralMeshComponent*> ComponentsToDestroy;
+
+    for (const TObjectPtr<UProceduralMeshComponent>& Component : ImportedComponents)
+    {
+        if (IsValid(Component.Get()))
+        {
+            ComponentsToDestroy.Add(Component.Get());
+        }
+    }
+
+    for (const TObjectPtr<UProceduralMeshComponent>& Component : ImportedTrainComponents)
+    {
+        if (IsValid(Component.Get()))
+        {
+            ComponentsToDestroy.Add(Component.Get());
+        }
+    }
+
+    for (const TObjectPtr<UProceduralMeshComponent>& Component : ImportedTrainInteriorComponents)
+    {
+        if (IsValid(Component.Get()))
+        {
+            ComponentsToDestroy.Add(Component.Get());
+        }
+    }
+
+    for (const TPair<int32, TObjectPtr<UProceduralMeshComponent>>& Pair : ImportedComponentsByInstanceId)
+    {
+        if (IsValid(Pair.Value.Get()))
+        {
+            ComponentsToDestroy.Add(Pair.Value.Get());
+        }
+    }
+
+    for (const TPair<int32, TObjectPtr<UProceduralMeshComponent>>& Pair : ImportedTrainComponentsByInstanceId)
+    {
+        if (IsValid(Pair.Value.Get()))
+        {
+            ComponentsToDestroy.Add(Pair.Value.Get());
+        }
+    }
+
+    for (UProceduralMeshComponent* Component : ComponentsToDestroy)
     {
         if (IsValid(Component))
         {
@@ -657,32 +701,50 @@ void AOpenBVEObjectImporter::ClearImportedObjects()
         }
     }
 
+    ImportedComponents.Reset();
+    ImportedComponentsByInstanceId.Reset();
     ImportedTrainComponents.Reset();
     ImportedTrainInteriorComponents.Reset();
     ImportedTrainComponentsByInstanceId.Reset();
 
-    // Clear train exterior components
-    for (UProceduralMeshComponent* Component : ImportedTrainComponents)
-    {
-        if (IsValid(Component))
-        {
-            Component->DestroyComponent();
-        }
-    }
-
-    ImportedTrainComponents.Reset();
-    ImportedTrainComponentsByInstanceId.Reset();
-
-    // Reset counters and revisions
     ImportedInstanceCount = 0;
     ImportedMeshCount = 0;
     bHasImportedSnapshot = false;
     bPreparedTextureWaitCacheValid = false;
     PreparedRequiredTextureIds.Reset();
+    PreparedTextureWaitRevision = INDEX_NONE;
+    CachedSnapshotJsonLength = 0;
 
     LastProcessedSnapshotRevision = INDEX_NONE;
     LastProcessedTrainSnapshotRevision = INDEX_NONE;
-    CachedSnapshotJsonLength = 0;
+}
+
+void AOpenBVEObjectImporter::ResetImportedSession(const FString& NewSessionId)
+{
+    if (NewSessionId.IsEmpty() || NewSessionId == CachedSessionId)
+    {
+        return;
+    }
+
+    UE_LOG(
+        LogTemp,
+        Warning,
+        TEXT("[OpenBVE IPC SESSION] New exporter generation %s (previous %s). Clearing imported geometry and mesh definitions."),
+        *NewSessionId,
+        *CachedSessionId);
+
+    ClearImportedObjects();
+
+    CachedSceneryRoot.Reset();
+    CachedTrainRoot.Reset();
+    CachedMeshDefinitions.Reset();
+    CachedSceneryRevision = INDEX_NONE;
+    CachedTrainRevision = INDEX_NONE;
+
+    bPreparedTextureWaitCacheValid = false;
+    PreparedRequiredTextureIds.Reset();
+
+    CachedSessionId = NewSessionId;
 }
 
 void AOpenBVEObjectImporter::ImportSnapshot()
@@ -863,6 +925,15 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                                 Importer->LastProcessedSnapshotRevision = CurrentRevision;
                             }
                             return;
+                        }
+
+                        FString IncomingSessionId;
+                        if (ParsedRoot->TryGetStringField(
+                            TEXT("sessionId"),
+                            IncomingSessionId) &&
+                            !IncomingSessionId.IsEmpty())
+                        {
+                            Importer->ResetImportedSession(IncomingSessionId);
                         }
 
                         if (bTrainSnapshot)
