@@ -597,23 +597,14 @@ namespace OpenBVEMigration.Communication
 
         private void DisconnectInternal()
         {
-            if (reader != null)
-            {
-                reader.Dispose();
-                reader = null;
-            }
-
-            if (writer != null)
-            {
-                writer.Dispose();
-                writer = null;
-            }
-
-            if (pipe != null)
-            {
-                pipe.Dispose();
-                pipe = null;
-            }
+            // Disposing a writer on a broken pipe can throw while flushing.
+            // Ignore that, so the next call can still reconnect.
+            try { writer?.Dispose(); } catch (IOException) { } catch (ObjectDisposedException) { }
+            try { reader?.Dispose(); } catch (IOException) { }
+            try { pipe?.Dispose(); } catch (IOException) { }
+            writer = null;
+            reader = null;
+            pipe = null;
         }
 
         public void Disconnect()
