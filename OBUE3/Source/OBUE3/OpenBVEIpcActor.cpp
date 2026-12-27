@@ -32,8 +32,6 @@ public:
         double LastTextureTelemetryTime = FPlatformTime::Seconds();
         int64 TotalTextureRequestsSent = 0;
         int64 TotalTextureResponseCharacters = 0;
-        bool bStaticSnapshotReceived = false;
-
         // Keep the worker and its queues alive across transient pipe failures.
         // Failed in-flight requests are returned to their queues before reconnecting.
         while (!bStopRequested)
@@ -47,7 +45,9 @@ public:
                 continue;
             }
 
-            if (!bStaticSnapshotReceived)
+            // The ping in ConnectToServer starts a new exporter generation.
+            // Always fetch its full scenery snapshot before resuming incremental
+            // train snapshots, even after a transient pipe reconnect.
             {
                 FString StaticSnapshotResponse;
                 const double StaticSnapshotRequestStartSeconds = FPlatformTime::Seconds();
@@ -59,7 +59,6 @@ public:
                     TSharedPtr<FString, ESPMode::ThreadSafe> StaticSnapshotData =
                         MakeShared<FString, ESPMode::ThreadSafe>(MoveTemp(StaticSnapshotResponse));
                     StaticObjectSnapshotQueue.Enqueue(StaticSnapshotData);
-                    bStaticSnapshotReceived = true;
                     UE_LOG(LogTemp, Display,
                         TEXT("[OpenBVE IPC PERF] Static snapshot transfer: %.1f ms | %d characters"),
                         StaticSnapshotRequestMs, StaticSnapshotCharacters);
