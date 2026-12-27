@@ -104,6 +104,7 @@ private:
     TSharedPtr<FJsonObject> CachedSceneryRoot;
     TSharedPtr<FJsonObject> CachedTrainRoot;
     TMap<int32, TSharedPtr<FJsonObject>> CachedMeshDefinitions;
+    FString CachedSessionId;
 
     // Reuse required-texture discovery while a snapshot waits for texture decoding.
     bool bPreparedTextureWaitCacheValid = false;
@@ -122,6 +123,8 @@ private:
         TSharedPtr<FString, ESPMode::ThreadSafe>& SnapshotJson,
         bool bTrainSnapshot,
         int32 SnapshotRevision);
+
+    void ResetImportedSession(const FString& NewSessionId);
 
     struct FOpenBVETexturePixels
     {
