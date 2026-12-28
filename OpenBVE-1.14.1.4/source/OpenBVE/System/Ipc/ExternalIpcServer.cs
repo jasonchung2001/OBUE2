@@ -143,6 +143,9 @@ namespace OpenBve
 		private static int NextMeshId = 0;
 
 		// Dynamic scenery instances keep stable IDs across successive snapshots.
+		private static readonly Dictionary<ObjectState, int> StaticInstanceIds =
+			new Dictionary<ObjectState, int>();
+		private static int NextStaticInstanceId = 0;
 		private static readonly Dictionary<ObjectState, int> DynamicInstanceIds =
 			new Dictionary<ObjectState, int>();
 		private static int NextDynamicInstanceId = 1000000;
@@ -1072,7 +1075,9 @@ namespace OpenBve
 						? null
 						: BuildObjectSnapshot(
 							Program.Renderer.StaticObjectStates,
-							true)
+							true,
+							null,
+							StaticInstanceIds)
 				};
 			}
 
@@ -1942,7 +1947,9 @@ namespace OpenBve
 				int currentInstanceId = instanceId++;
 				if (stableInstanceIds != null && !stableInstanceIds.TryGetValue(state, out currentInstanceId))
 				{
-					currentInstanceId = NextDynamicInstanceId++;
+					currentInstanceId = ReferenceEquals(stableInstanceIds, StaticInstanceIds)
+						? NextStaticInstanceId++
+						: NextDynamicInstanceId++;
 					stableInstanceIds.Add(state, currentInstanceId);
 				}
 
@@ -2079,6 +2086,8 @@ IsInterior =
 		{
 			MeshIds.Clear();
 			NextMeshId = 0;
+			StaticInstanceIds.Clear();
+			NextStaticInstanceId = 0;
 			DynamicInstanceIds.Clear();
 			NextDynamicInstanceId = 1000000;
 		}
