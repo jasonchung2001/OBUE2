@@ -127,14 +127,14 @@ namespace
         return true;
     }
 
-    // Negate the Unreal-space Y and Z basis vectors component-by-component.
-    // Keep the X basis and translation unchanged. This is deliberately a direct
+    // Negate the Unreal-space X and Z basis rows component-by-component.
+    // Keep the Y basis and translation unchanged. This is deliberately a direct
     // matrix-value correction, not an additional quaternion rotation.
-    static void NegateUnrealYZBasis(FMatrix& Matrix)
+    static void NegateUnrealXZBasis(FMatrix& Matrix)
     {
         for (int32 Column = 0; Column < 3; ++Column)
         {
-            Matrix.M[1][Column] *= -1.0;
+            Matrix.M[0][Column] *= -1.0;
             Matrix.M[2][Column] *= -1.0;
         }
     }
@@ -2133,7 +2133,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         if (bApplyInteriorAnimatedAxisCorrection)
                         {
                             ConvertedMatrix = ReversedInteriorMatrix;
-                            NegateUnrealYZBasis(ConvertedMatrix);
+                            NegateUnrealXZBasis(ConvertedMatrix);
                         }
                     }
 
@@ -3176,7 +3176,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
                 if (bHasAnimatedRotation)
                 {
-                    NegateUnrealYZBasis(InteriorRotationMatrix);
+                    NegateUnrealXZBasis(InteriorRotationMatrix);
                 }
 
                 FQuat ObjectRotation =
@@ -3192,7 +3192,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                     TEXT("[OpenBVE Interior Rotation] Instance=%d | AnimatedMatrix=%s | BasisCorrection=%s | Rotator=(P=%.2f,Y=%.2f,R=%.2f)"),
                     static_cast<int32>(InstanceIdNumber),
                     bHasAnimatedRotation ? TEXT("used") : TEXT("missing"),
-                    bHasAnimatedRotation ? TEXT("Negate Unreal Y/Z basis rows") : TEXT("none"),
+                    bHasAnimatedRotation ? TEXT("Negate Unreal X/Z basis rows") : TEXT("none"),
                     DebugRotator.Pitch,
                     DebugRotator.Yaw,
                     DebugRotator.Roll);
