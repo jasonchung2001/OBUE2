@@ -2410,33 +2410,26 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
                     if (bHasPosition && !bInteriorAttachedToCamera)
                     {
-                        const bool bUseInitialCameraReference =
+                        const bool bUseTrainOriginForInterior =
                             bTrainSnapshot &&
                             bIsInterior &&
-                            IsValid(InteriorCameraActor) &&
-                            IsValid(InteriorCameraActor->GetRootComponent()) &&
-                            IpcActor->CameraStateValid &&
-                            IpcActor->CameraState.bInteriorModeValid &&
-                            IpcActor->CameraState.bIsInterior;
+                            IsValid(IpcActor);
 
-                        if (bUseInitialCameraReference)
+                        if (bUseTrainOriginForInterior)
                         {
-                            const FVector CameraOpenBVE(
-                                IpcActor->CameraState.X,
-                                IpcActor->CameraState.Y,
-                                IpcActor->CameraState.Z);
-                            const FVector CameraRelativeOpenBVE =
-                                OpenBVEPosition - CameraOpenBVE;
-                            const FVector CameraRelativeUnreal(
-                                CameraRelativeOpenBVE.Z,
-                                CameraRelativeOpenBVE.X,
-                                CameraRelativeOpenBVE.Y);
-                            const FTransform CameraTransform =
-                                InteriorCameraActor->GetRootComponent()->GetComponentTransform();
+                            // Interior mesh positions are relative to the player-train
+                            // origin in this snapshot. Add that origin before converting
+                            // to Unreal world coordinates; camera attachment happens later.
+                            const FVector TrainOriginOpenBVE(
+                                IpcActor->WorldX,
+                                IpcActor->WorldY,
+                                IpcActor->WorldZ);
+                            const FVector InteriorWorldOpenBVE =
+                                TrainOriginOpenBVE + OpenBVEPosition;
 
                             Component->SetWorldLocation(
-                                CameraTransform.TransformPosition(
-                                    CameraRelativeUnreal * OpenBVEUnitsToCentimeters));
+                                GetActorTransform().TransformPosition(
+                                    ConvertOpenBVEPosition(InteriorWorldOpenBVE)));
                         }
                         else
                         {
@@ -3531,34 +3524,25 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         }
         
 
-        const bool bUseInitialCameraReference =
+        const bool bUseTrainOriginForInterior =
             bTrainSnapshot &&
             bIsInterior &&
-            IsValid(InteriorCameraActor) &&
-            IsValid(InteriorCameraActor->GetRootComponent()) &&
-            IsValid(IpcActor) &&
-            IpcActor->CameraStateValid &&
-            IpcActor->CameraState.bInteriorModeValid &&
-            IpcActor->CameraState.bIsInterior;
+            IsValid(IpcActor);
 
-        if (bUseInitialCameraReference)
+        if (bUseTrainOriginForInterior)
         {
-            const FVector CameraOpenBVE(
-                IpcActor->CameraState.X,
-                IpcActor->CameraState.Y,
-                IpcActor->CameraState.Z);
-            const FVector CameraRelativeOpenBVE =
-                OpenBVEPosition - CameraOpenBVE;
-            const FVector CameraRelativeUnreal(
-                CameraRelativeOpenBVE.Z,
-                CameraRelativeOpenBVE.X,
-                CameraRelativeOpenBVE.Y);
-            const FTransform CameraTransform =
-                InteriorCameraActor->GetRootComponent()->GetComponentTransform();
+            // Interior mesh positions are relative to the player-train origin
+            // in this snapshot. Add that origin before converting to Unreal.
+            const FVector TrainOriginOpenBVE(
+                IpcActor->WorldX,
+                IpcActor->WorldY,
+                IpcActor->WorldZ);
+            const FVector InteriorWorldOpenBVE =
+                TrainOriginOpenBVE + OpenBVEPosition;
 
             ProcMesh->SetWorldLocation(
-                CameraTransform.TransformPosition(
-                    CameraRelativeUnreal * OpenBVEUnitsToCentimeters));
+                GetActorTransform().TransformPosition(
+                    ConvertOpenBVEPosition(InteriorWorldOpenBVE)));
         }
         else
         {
