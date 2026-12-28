@@ -613,15 +613,63 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
                 // The train snapshot is selected only after any earlier scenery
                 // snapshot has completed. Resume car-state updates only after
                 // this first full train import has also finished.
-                if (bActiveSnapshotIsTrain && IsValid(IpcActor))
+                if (bActiveSnapshotIsTrain)
                 {
-                    IpcActor->SetInitialSnapshotLoadingComplete(true);
+                    bInitialTrainSnapshotImported = true;
+                    UE_LOG(LogTemp, Display,
+                        TEXT("[OpenBVE Train Textures] Geometry import complete; waiting for %d required Unreal textures."),
+                        InitialTrainRequiredTextureIds.Num());
                 }
 
                 bSnapshotProcessingActive = false;
                 bActiveSnapshotIsTrain = false;
                 ActiveSnapshotRevision = INDEX_NONE;
                 ActiveSnapshotJson.Reset();
+            }
+        }
+    }
+
+    // Do not resume car-state polling merely because train geometry was built.
+    // Wait until every texture referenced by the initial train snapshot has
+    // been created as a valid Unreal texture. CreateTextureFromPixels also
+    // applies queued daytime/nighttime material bindings before returning.
+    if (bInitialTrainSnapshotImported && IsValid(IpcActor) &&
+        !IpcActor->TrainObjectSnapshotJson.IsValid())
+    {
+        int32 MissingUnrealTextures = 0;
+        int32 FailedTextures = 0;
+        for (const FString& TextureId : InitialTrainRequiredTextureIds)
+        {
+            const TObjectPtr<UTexture2D>* Texture = CreatedTextures.Find(TextureId);
+            if (!Texture || !IsValid(Texture->Get()))
+            {
+                ++MissingUnrealTextures;
+                if (FailedTextureIds.Contains(TextureId))
+                {
+                    ++FailedTextures;
+                }
+            }
+        }
+
+        if (MissingUnrealTextures == 0)
+        {
+            UE_LOG(LogTemp, Display,
+                TEXT("[OpenBVE Train Textures] Initial train textures fully created and bound (%d textures). Enabling car-state polling."),
+                InitialTrainRequiredTextureIds.Num());
+            IpcActor->SetInitialSnapshotLoadingComplete(true);
+            bInitialTrainSnapshotImported = false;
+            InitialTrainRequiredTextureIds.Reset();
+        }
+        else
+        {
+            static double LastInitialTrainTextureWaitLogSeconds = 0.0;
+            const double Now = FPlatformTime::Seconds();
+            if (Now - LastInitialTrainTextureWaitLogSeconds >= 5.0)
+            {
+                UE_LOG(LogTemp, Warning,
+                    TEXT("[OpenBVE Train Textures] Still waiting for %d Unreal textures (%d permanently failed); car-state polling remains paused."),
+                    MissingUnrealTextures, FailedTextures);
+                LastInitialTrainTextureWaitLogSeconds = Now;
             }
         }
     }
@@ -725,6 +773,8 @@ void AOpenBVEObjectImporter::ClearImportedObjects()
 
     LastProcessedSnapshotRevision = INDEX_NONE;
     LastProcessedTrainSnapshotRevision = INDEX_NONE;
+    bInitialTrainSnapshotImported = false;
+    InitialTrainRequiredTextureIds.Reset();
 }
 
 void AOpenBVEObjectImporter::ResetImportedSession(const FString& NewSessionId)
@@ -751,6 +801,8 @@ void AOpenBVEObjectImporter::ResetImportedSession(const FString& NewSessionId)
 
     bPreparedTextureWaitCacheValid = false;
     PreparedRequiredTextureIds.Reset();
+    bInitialTrainSnapshotImported = false;
+    InitialTrainRequiredTextureIds.Reset();
 
     CachedSessionId = NewSessionId;
 
@@ -1411,6 +1463,11 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             MissingRequiredTextureCount);
 
         return;
+    }
+
+    if (bTrainSnapshot && !bInitialTrainSnapshotImported)
+    {
+        InitialTrainRequiredTextureIds = RequiredTextureIds;
     }
 
     const double SnapshotBuildStartSeconds = FPlatformTime::Seconds();
