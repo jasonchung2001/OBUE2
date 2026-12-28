@@ -322,24 +322,6 @@ namespace OpenBVEMigration.Communication
                 throw new InvalidOperationException(
                     response.Message ?? "Train state unavailable.");
             }
-            Console.WriteLine(
-    "[IPC DEBUG] Cars received: " +
-    (response.Cars == null ? "NULL" : response.Cars.Count.ToString())
-);
-
-            if (response.Cars != null)
-            {
-                foreach (var car in response.Cars)
-                {
-                    Console.WriteLine(
-                        $"[IPC DEBUG] Car {car.Index}: " +
-                        $"Length={car.Length}, " +
-                        $"Width={car.Width}, " +
-                        $"Height={car.Height}, " +
-                        $"WorldZ={car.WorldZ}"
-                    );
-                }
-            }
             return response;
         }
 
@@ -531,6 +513,30 @@ namespace OpenBVEMigration.Communication
             });
         }
 
+        /// <summary>Returns OpenBVE's JSON line as-is, without decoding it.</summary>
+        public string GetRawResponse(string type)
+        {
+            lock (syncLock)
+            {
+                if (!IsConnected)
+                {
+                    throw new InvalidOperationException("Not connected to OpenBVE.");
+                }
+
+                writer.WriteLine(Serialize(new IpcRequest { Type = type }));
+                writer.Flush();
+
+                string responseJson = reader.ReadLine();
+                if (responseJson == null)
+                {
+                    DisconnectInternal();
+                    throw new IOException("OpenBVE disconnected unexpectedly.");
+                }
+
+                return responseJson;
+            }
+        }
+
         private IpcResponse SendRequest(IpcRequest request)
         {
             lock (syncLock)
@@ -562,9 +568,6 @@ namespace OpenBVEMigration.Communication
 
                 Console.WriteLine(
                     "[IPC DEBUG] Response length: " + responseJson.Length);
-                Console.WriteLine(
-                    "[IPC DEBUG] Response preview: " +
-                    responseJson.Substring(0, Math.Min(1000, responseJson.Length)));
                 Console.WriteLine(
                     "[IPC DEBUG] About to deserialize response.");
 

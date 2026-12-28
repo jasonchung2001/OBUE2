@@ -39,7 +39,9 @@ namespace OpenBVESimulationHost.Transport
                     PipeDirection.InOut,
                     1,
                     PipeTransmissionMode.Byte,
-                    PipeOptions.None))
+                    PipeOptions.None,
+                    1 << 20,
+                    1 << 20))
                 {
                     using (cancellationToken.Register(() =>
                     {
@@ -59,6 +61,9 @@ namespace OpenBVESimulationHost.Transport
 
                             Console.WriteLine(
                                 "Unreal Engine connected!");
+
+                            // A new Unreal client has an empty mesh cache.
+                            simulation.ResetConnection();
 
                             HandleClient(pipe, cancellationToken);
                         }
@@ -109,6 +114,20 @@ namespace OpenBVESimulationHost.Transport
                     {
                         UnrealRequest request =
                             Deserialize<UnrealRequest>(json);
+
+                        if (request?.Type != null &&
+                            request.Type.EndsWith("ObjectSnapshot", StringComparison.Ordinal))
+                        {
+                            var snapshotTimer = Stopwatch.StartNew();
+                            string raw = simulation.ReadRawSnapshot(request.Type);
+                            writer.WriteLine(raw);
+                            writer.Flush();
+                            Console.WriteLine(
+                                "[HOST IPC PERF] " + request.Type +
+                                " | Total: " + snapshotTimer.Elapsed.TotalMilliseconds.ToString("F1") + " ms" +
+                                " | Characters: " + raw.Length);
+                            continue;
+                        }
 
                         var handleTimer = Stopwatch.StartNew();
                         UnrealResponse response = HandleRequest(request);

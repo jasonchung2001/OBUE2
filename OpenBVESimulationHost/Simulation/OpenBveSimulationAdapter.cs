@@ -30,9 +30,6 @@ namespace OpenBVESimulationHost.Simulation
 
         private void EnsureConnected()
         {
-            Console.WriteLine(
-                "[CONNECTION DEBUG] IsConnected before check: " +
-                client.IsConnected);
 
             if (!client.IsConnected)
             {
@@ -47,7 +44,23 @@ namespace OpenBVESimulationHost.Simulation
                     client.IsConnected);
             }
 
-            Console.WriteLine("[CONNECTION DEBUG] EnsureConnected completed.");
+        }
+
+        public void ResetConnection()
+        {
+            lock (sync)
+            {
+                client.Disconnect();
+            }
+        }
+
+        public string ReadRawSnapshot(string requestType)
+        {
+            lock (sync)
+            {
+                EnsureConnected();
+                return client.GetRawResponse(requestType);
+            }
         }
 
         public void Apply(SimulationCommand command)
