@@ -1791,11 +1791,15 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             ++NewMeshDefinitionCount;
         }
 
-        // Preserve the existing replacement behavior while measuring the
-        // lookup and insertion costs independently.
-        OperationStartCycles = FPlatformTime::Cycles64();
-        MeshesById.Add(MeshId, Mesh);
-        MeshCacheAddCycles += FPlatformTime::Cycles64() - OperationStartCycles;
+        // Mesh definitions are stable within an exporter session. Keep the
+        // first definition and avoid replacing an existing shared JSON object,
+        // which can recursively destroy the previous object and its nested data.
+        if (!bMeshAlreadyCached)
+        {
+            OperationStartCycles = FPlatformTime::Cycles64();
+            MeshesById.Add(MeshId, Mesh);
+            MeshCacheAddCycles += FPlatformTime::Cycles64() - OperationStartCycles;
+        }
     }
 
     const double MeshCacheUpdateMs =
