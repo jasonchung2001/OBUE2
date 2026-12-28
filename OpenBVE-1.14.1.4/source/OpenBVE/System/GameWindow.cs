@@ -116,6 +116,8 @@ namespace OpenBve
 			}
 			
 			Program.Renderer.RenderThreadJobWaiting = false;
+			// External IPC: read the scene here, after the previous frame's updates have finished
+			ExternalIpcServer.ProcessMainThreadJobs();
 			double TimeElapsed = RenderTimeElapsed;
 			double RealTimeElapsed = RenderRealTimeElapsed;
 			

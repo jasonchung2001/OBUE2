@@ -142,6 +142,10 @@ namespace OpenBve
 
 		private static int NextMeshId = 0;
 
+		// Set true ONLY if the Unreal client keeps mesh definitions cached by meshId.
+		private static readonly bool SendMeshDefinitionsOnce = true;
+		private static readonly HashSet<int> SentMeshIds = new HashSet<int>();
+
 		// Dynamic scenery instances keep stable IDs across successive snapshots.
 		private static readonly Dictionary<ObjectState, int> StaticInstanceIds =
 			new Dictionary<ObjectState, int>();
@@ -149,6 +153,9 @@ namespace OpenBve
 		private static readonly Dictionary<ObjectState, int> DynamicInstanceIds =
 			new Dictionary<ObjectState, int>();
 		private static int NextDynamicInstanceId = 1000000;
+		private static readonly Dictionary<ObjectState, int> TrainInstanceIds =
+			new Dictionary<ObjectState, int>();
+		private static int NextTrainInstanceId = 0;
 
 		// A new generation is created for every successful IPC handshake.
 			// Snapshot consumers use it to invalidate mesh IDs cached from an
@@ -486,23 +493,23 @@ namespace OpenBve
 {
 	get; set;
 }
- [DataMember(Name = "animatedRotationMatrix")] public double[] AnimatedRotationMatrix
+ [DataMember(Name = "animatedRotationMatrix", EmitDefaultValue = false)] public double[] AnimatedRotationMatrix
 {
 	get; set;
 }
- [DataMember(Name = "animatedRotationXMatrix")] public double[] AnimatedRotationXMatrix
+ [DataMember(Name = "animatedRotationXMatrix", EmitDefaultValue = false)] public double[] AnimatedRotationXMatrix
 {
 	get; set;
 }
- [DataMember(Name = "animatedRotationYMatrix")] public double[] AnimatedRotationYMatrix
+ [DataMember(Name = "animatedRotationYMatrix", EmitDefaultValue = false)] public double[] AnimatedRotationYMatrix
 {
 	get; set;
 }
- [DataMember(Name = "animatedRotationZMatrix")] public double[] AnimatedRotationZMatrix
+ [DataMember(Name = "animatedRotationZMatrix", EmitDefaultValue = false)] public double[] AnimatedRotationZMatrix
 {
 	get; set;
 }
- [DataMember(Name = "animatedRotationXDirection")] public double[] AnimatedRotationXDirection
+ [DataMember(Name = "animatedRotationXDirection", EmitDefaultValue = false)] public double[] AnimatedRotationXDirection
 {
 	get; set;
 }
@@ -800,6 +807,65 @@ namespace OpenBve
 			}
 		}
 
+		private sealed class MainThreadJob
+		{
+			public IpcRequest Request;
+			public IpcResponse Response;
+			public volatile bool Abandoned;
+			public readonly ManualResetEventSlim Done = new ManualResetEventSlim(false);
+		}
+
+		private static readonly System.Collections.Concurrent.ConcurrentQueue<MainThreadJob> MainThreadJobs =
+			new System.Collections.Concurrent.ConcurrentQueue<MainThreadJob>();
+
+		/// <summary>Runs queued IPC reads. Call only from the game thread, between object updates.</summary>
+		public static void ProcessMainThreadJobs()
+		{
+			MainThreadJob job;
+			while (MainThreadJobs.TryDequeue(out job))
+			{
+				if (job.Abandoned)
+				{
+					continue;
+				}
+
+				try
+				{
+					job.Response = HandleRequest(job.Request);
+				}
+				catch (Exception ex)
+				{
+					job.Response = new IpcResponse { Type = "error", Status = "error", Message = ex.Message };
+				}
+
+				job.Done.Set();
+			}
+		}
+
+		private static IpcResponse Dispatch(IpcRequest request)
+		{
+			// Only these touch live renderer objects and textures.
+			bool needsGameThread = request != null && request.Type != null &&
+				(request.Type.EndsWith("ObjectSnapshot", StringComparison.Ordinal) ||
+				 request.Type == "getTexture" || request.Type == "ping");
+
+			if (!needsGameThread)
+			{
+				return HandleRequest(request);
+			}
+
+			MainThreadJob job = new MainThreadJob { Request = request };
+			MainThreadJobs.Enqueue(job);
+
+			if (!job.Done.Wait(10000))
+			{
+				job.Abandoned = true;
+				return new IpcResponse { Type = "error", Status = "error", Message = "Game thread did not respond." };
+			}
+
+			return job.Response;
+		}
+
 		private static void ServerLoop()
 		{
 			while (running)
@@ -813,7 +879,9 @@ namespace OpenBve
 						PipeDirection.InOut,
 						1,
 						PipeTransmissionMode.Byte,
-						PipeOptions.None);
+						PipeOptions.None,
+						1 << 20,
+						1 << 20);
 
 					lock (PipeLock)
 					{
@@ -827,10 +895,13 @@ namespace OpenBve
 						break;
 					}
 
+					// A new host connection has no cached meshes yet.
+					SentMeshIds.Clear();
+
 					using (StreamReader reader =
 						new StreamReader(pipe, Encoding.UTF8, false, 1024, true))
 					using (StreamWriter writer =
-						new StreamWriter(pipe, new UTF8Encoding(false), 1024, true))
+						new StreamWriter(pipe, new UTF8Encoding(false), 65536, true))
 					{
 						writer.AutoFlush = true;
 
@@ -849,12 +920,13 @@ namespace OpenBve
 							bool measureSnapshot =
 								request != null &&
 								(request.Type == "getStaticObjectSnapshot" ||
-								 request.Type == "getTrainObjectSnapshot");
+								 request.Type == "getTrainObjectSnapshot" ||
+								 request.Type == "getDynamicObjectSnapshot");
 
 							System.Diagnostics.Stopwatch handleTimer =
 								System.Diagnostics.Stopwatch.StartNew();
 
-							IpcResponse response = HandleRequest(request);
+							IpcResponse response = Dispatch(request);
 
 							double handleMs = handleTimer.Elapsed.TotalMilliseconds;
 
@@ -863,89 +935,11 @@ namespace OpenBve
 
 							string responseJson = Serialize(response);
 
-							if (request != null &&
-	request.Type == "getTrainObjectSnapshot")
-							{
-								int fieldPosition =
-									responseJson.IndexOf(
-										"\"isInterior\"",
-										StringComparison.Ordinal);
-
-								int truePosition =
-									responseJson.IndexOf(
-										"\"isInterior\":true",
-										StringComparison.Ordinal);
-
-								string diagnostic =
-									DateTime.Now.ToString("HH:mm:ss.fff") +
-									" | JSON length: " + responseJson.Length +
-									" | isInterior field position: " + fieldPosition +
-									" | true field position: " + truePosition;
-
-								if (truePosition >= 0)
-								{
-									int start = Math.Max(0, truePosition - 200);
-									int length = Math.Min(
-										500,
-										responseJson.Length - start);
-
-									diagnostic += Environment.NewLine +
-										"Interior TRUE instance:" +
-										Environment.NewLine +
-										responseJson.Substring(start, length);
-								}
-								System.IO.File.AppendAllText(
-									System.IO.Path.Combine(
-										System.IO.Path.GetTempPath(),
-										"OpenBVE_Interior_Debug.txt"),
-									diagnostic + Environment.NewLine);
-							}
-
-
 							double serializeMs = serializeTimer.Elapsed.TotalMilliseconds;
 
 							System.Diagnostics.Stopwatch writeTimer =
 								System.Diagnostics.Stopwatch.StartNew();
 
-
-							// Existing serialization code above this point
-							// responseJson has already been generated.
-
-							int instancePosition = responseJson.IndexOf(
-								"\"instanceId\":209",
-								StringComparison.Ordinal);
-
-							if (instancePosition >= 0)
-							{
-								int start = Math.Max(0, instancePosition - 100);
-								int length = Math.Min(500, responseJson.Length - start);
-
-								System.IO.File.AppendAllText(
-									System.IO.Path.Combine(
-										System.IO.Path.GetTempPath(),
-										"OpenBVE_Interior_Debug.txt"),
-									"INSTANCE 209:" + Environment.NewLine +
-									responseJson.Substring(start, length) +
-									Environment.NewLine);
-							}
-
-							
-
-							byte[] responseBytes = Encoding.UTF8.GetBytes(responseJson);
-							uint hash = 2166136261;
-
-							foreach (byte b in responseBytes)
-							{
-								hash = (hash ^ b) * 16777619;
-							}
-
-							System.IO.File.AppendAllText(
-								System.IO.Path.Combine(
-									System.IO.Path.GetTempPath(),
-									"OpenBVE_Interior_Debug.txt"),
-								$"{DateTime.Now:HH:mm:ss.fff} | " +
-								$"[IPC HASH] Length={responseBytes.Length} Hash={hash:X8}" +
-								Environment.NewLine);
 
 							// Existing response transmission
 							writer.WriteLine(responseJson);
@@ -1114,8 +1108,9 @@ namespace OpenBve
 				}
 
 				// Animated train elements are already exported by getTrainObjectSnapshot.
-				HashSet<ObjectState> activeTrainObjects;
-				GetActiveTrainObjects(out activeTrainObjects);
+				HashSet<ObjectState> unusedInterior;
+				HashSet<ObjectState> activeTrainObjects =
+					new HashSet<ObjectState>(GetActiveTrainObjects(out unusedInterior));
 
 				List<ObjectState> visibleDynamicObjects =
 					Program.Renderer.DynamicObjectStates
@@ -1146,39 +1141,8 @@ namespace OpenBve
 				List<ObjectState> objects =
 					GetActiveTrainObjects(out interiorObjects);
 
-				int interiorCount = 0;
-
-				foreach (ObjectState state in objects)
-				{
-					if (interiorObjects.Contains(state))
-					{
-						interiorCount++;
-					}
-				}
-
-				System.IO.File.AppendAllText(
-					System.IO.Path.Combine(
-						System.IO.Path.GetTempPath(),
-						"OpenBVE_Interior_Debug.txt"),
-					DateTime.Now.ToString("HH:mm:ss.fff") +
-					" | Objects: " + objects.Count +
-					" | Interior set: " + interiorObjects.Count +
-					" | Matching interior objects: " + interiorCount +
-					Environment.NewLine);
-
 				StaticObjectSnapshot snapshot =
-					BuildObjectSnapshot(objects, false, interiorObjects);
-
-				int exportedInteriorCount = snapshot.Instances.Count(
-					instance => instance.IsInterior);
-
-				System.IO.File.AppendAllText(
-					System.IO.Path.Combine(
-						System.IO.Path.GetTempPath(),
-						"OpenBVE_Interior_Debug.txt"),
-					DateTime.Now.ToString("HH:mm:ss.fff") +
-					" | Exported interior instances: " + exportedInteriorCount +
-					Environment.NewLine);
+					BuildObjectSnapshot(objects, false, interiorObjects, TrainInstanceIds);
 
 				return new IpcResponse
 				{
@@ -1969,7 +1933,9 @@ namespace OpenBve
 				{
 					currentInstanceId = ReferenceEquals(stableInstanceIds, StaticInstanceIds)
 						? NextStaticInstanceId++
-						: NextDynamicInstanceId++;
+						: ReferenceEquals(stableInstanceIds, TrainInstanceIds)
+							? NextTrainInstanceId++
+							: NextDynamicInstanceId++;
 					stableInstanceIds.Add(state, currentInstanceId);
 				}
 
@@ -1985,7 +1951,8 @@ int meshId;
 				// Mesh definitions belong in each snapshot payload, not only the
 				// first snapshot that encounters a prototype. This keeps snapshots
 				// independently importable if an earlier response was superseded.
-				if (includedMeshDefinitionIds.Add(meshId))
+				if (includedMeshDefinitionIds.Add(meshId) &&
+					(!SendMeshDefinitionsOnce || SentMeshIds.Add(meshId)))
 				{
 					var mesh = prototype.Mesh;
 	var meshData = new StaticMeshData
@@ -2084,31 +2051,21 @@ ModelMatrix = new[] {
                        matrix.Row2.X, matrix.Row2.Y, matrix.Row2.Z, matrix.Row2.W,
                        matrix.Row3.X, matrix.Row3.Y, matrix.Row3.Z, matrix.Row3.W
                    },
-AnimatedRotationMatrix = new[] {
+AnimatedRotationMatrix = interiorObjects == null || !interiorObjects.Contains(state) ? null : new[] {
                        animatedRotation.Row0.X, animatedRotation.Row0.Y, animatedRotation.Row0.Z, animatedRotation.Row0.W,
                        animatedRotation.Row1.X, animatedRotation.Row1.Y, animatedRotation.Row1.Z, animatedRotation.Row1.W,
                        animatedRotation.Row2.X, animatedRotation.Row2.Y, animatedRotation.Row2.Z, animatedRotation.Row2.W,
                        animatedRotation.Row3.X, animatedRotation.Row3.Y, animatedRotation.Row3.Z, animatedRotation.Row3.W
                    },
-AnimatedRotationXMatrix = new[] {
+AnimatedRotationXMatrix = interiorObjects == null || !interiorObjects.Contains(state) ? null : new[] {
                        animatedRotationX.Row0.X, animatedRotationX.Row0.Y, animatedRotationX.Row0.Z, animatedRotationX.Row0.W,
                        animatedRotationX.Row1.X, animatedRotationX.Row1.Y, animatedRotationX.Row1.Z, animatedRotationX.Row1.W,
                        animatedRotationX.Row2.X, animatedRotationX.Row2.Y, animatedRotationX.Row2.Z, animatedRotationX.Row2.W,
                        animatedRotationX.Row3.X, animatedRotationX.Row3.Y, animatedRotationX.Row3.Z, animatedRotationX.Row3.W
                    },
-AnimatedRotationYMatrix = new[] {
-                       animatedRotationY.Row0.X, animatedRotationY.Row0.Y, animatedRotationY.Row0.Z, animatedRotationY.Row0.W,
-                       animatedRotationY.Row1.X, animatedRotationY.Row1.Y, animatedRotationY.Row1.Z, animatedRotationY.Row1.W,
-                       animatedRotationY.Row2.X, animatedRotationY.Row2.Y, animatedRotationY.Row2.Z, animatedRotationY.Row2.W,
-                       animatedRotationY.Row3.X, animatedRotationY.Row3.Y, animatedRotationY.Row3.Z, animatedRotationY.Row3.W
-                   },
-AnimatedRotationZMatrix = new[] {
-                       animatedRotationZ.Row0.X, animatedRotationZ.Row0.Y, animatedRotationZ.Row0.Z, animatedRotationZ.Row0.W,
-                       animatedRotationZ.Row1.X, animatedRotationZ.Row1.Y, animatedRotationZ.Row1.Z, animatedRotationZ.Row1.W,
-                       animatedRotationZ.Row2.X, animatedRotationZ.Row2.Y, animatedRotationZ.Row2.Z, animatedRotationZ.Row2.W,
-                       animatedRotationZ.Row3.X, animatedRotationZ.Row3.Y, animatedRotationZ.Row3.Z, animatedRotationZ.Row3.W
-                   },
-AnimatedRotationXDirection = new[] {
+AnimatedRotationYMatrix = null,
+AnimatedRotationZMatrix = null,
+AnimatedRotationXDirection = interiorObjects == null || !interiorObjects.Contains(state) ? null : new[] {
                        animatedRotationXDirection.X,
                        animatedRotationXDirection.Y,
                        animatedRotationXDirection.Z
@@ -2144,6 +2101,9 @@ IsInterior =
 			NextStaticInstanceId = 0;
 			DynamicInstanceIds.Clear();
 			NextDynamicInstanceId = 1000000;
+			TrainInstanceIds.Clear();
+			NextTrainInstanceId = 0;
+			SentMeshIds.Clear();
 		}
 
 		private static T Deserialize<T>(string json)
