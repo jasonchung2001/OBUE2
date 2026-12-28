@@ -1096,6 +1096,15 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
 
             if (LastProcessedRevision == ActiveSnapshotRevision)
             {
+                // Release the IPC worker's request gate only after the importer
+                // has consumed this exact snapshot revision.
+                if (IsValid(IpcActor))
+                {
+                    IpcActor->NotifySnapshotImportComplete(
+                        bActiveSnapshotIsTrain,
+                        bActiveSnapshotIsDynamic);
+                }
+
                 UE_LOG(
                     LogTemp,
                     Display,
