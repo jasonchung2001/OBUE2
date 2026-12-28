@@ -682,23 +682,39 @@ namespace OpenBveApi.Objects
 			// update state
 			// rotate
 			internalObject.Rotate = Matrix4D.Identity;
+			internalObject.AnimatedRotationX = Matrix4D.Identity;
+			internalObject.AnimatedRotationY = Matrix4D.Identity;
+			internalObject.AnimatedRotationZ = Matrix4D.Identity;
+			internalObject.AnimatedRotationXDirection = rotateX
+				? new Vector3(RotateXDirection.X, RotateXDirection.Y, -RotateXDirection.Z)
+				: new Vector3();
 
 			if (rotateX)
 			{
-				internalObject.Rotate *= Matrix4D.CreateFromAxisAngle(new Vector3(RotateXDirection.X, RotateXDirection.Y, -RotateXDirection.Z), 2.0 * System.Math.PI - radianX);
+				internalObject.AnimatedRotationX = Matrix4D.CreateFromAxisAngle(
+					internalObject.AnimatedRotationXDirection,
+					2.0 * System.Math.PI - radianX);
+				internalObject.Rotate *= internalObject.AnimatedRotationX;
 			}
 
 			if (rotateY)
 			{
-				internalObject.Rotate *= Matrix4D.CreateFromAxisAngle(new Vector3(RotateYDirection.X, RotateYDirection.Y, -RotateYDirection.Z), 2.0 * System.Math.PI - radianY);
+				internalObject.AnimatedRotationY = Matrix4D.CreateFromAxisAngle(
+					new Vector3(RotateYDirection.X, RotateYDirection.Y, -RotateYDirection.Z),
+					2.0 * System.Math.PI - radianY);
+				internalObject.Rotate *= internalObject.AnimatedRotationY;
 			}
 
 			if (rotateZ)
 			{
-				internalObject.Rotate *= Matrix4D.CreateFromAxisAngle(new Vector3(RotateZDirection.X, RotateZDirection.Y, -RotateZDirection.Z), 2.0 * System.Math.PI - radianZ);
+				internalObject.AnimatedRotationZ = Matrix4D.CreateFromAxisAngle(
+					new Vector3(RotateZDirection.X, RotateZDirection.Y, -RotateZDirection.Z),
+					2.0 * System.Math.PI - radianZ);
+				internalObject.Rotate *= internalObject.AnimatedRotationZ;
 			}
 
-			// Preserve function-driven rotation separately from the fixed object orientation.
+			// Preserve each function-driven component and their combined rotation
+			// separately from the fixed object orientation for IPC consumers.
 			internalObject.AnimatedRotation = internalObject.Rotate;
 
 			// scale
