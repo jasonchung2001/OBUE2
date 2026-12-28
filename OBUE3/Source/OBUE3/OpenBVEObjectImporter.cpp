@@ -2055,18 +2055,20 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                     Corners.Add({ static_cast<int32>(IndexNumber), Normal });
                 }
 
-                // OpenBVE's exported face-corner stream can contain an already-
-                // triangulated list. In that representation each consecutive group
-                // of three corners is an independent triangle (the supplied sample
-                // has 21 corners with the normal changing at each group of three).
-                // Feeding that stream to a triangle fan incorrectly connects distant
-                // triangles and produces large wedge-shaped surfaces.
-                //
-                // Keep ordinary triangles and quads as polygons (a quad is split
-                // into two triangles). For larger streams divisible by three, retain
-                // the explicit triangle grouping. This also preserves per-corner
-                // normals and UVs because each output corner gets its own vertex.
-                auto AppendTriangle = [&](const FCorner& A, const FCorner& B, const FCorner& C)
+                // OpenBVE serializes FaceFlags on every face. Interpret the
+                // topology from those flags rather than guessing from corner count.
+                // FaceTypeMask = 7; Face2Mask = 8 in OpenBVE's FaceFlags enum.
+                double FaceFlagsNumber = 0.0;
+                Face->TryGetNumberField(TEXT("flags"), FaceFlagsNumber);
+                const int32 FaceFlags = static_cast<int32>(FaceFlagsNumber);
+                const int32 FaceType = FaceFlags & 7;
+                const bool bTwoSided = (FaceFlags & 8) != 0;
+
+                auto AppendTriangle = [&](
+                    const FCorner& A,
+                    const FCorner& B,
+                    const FCorner& C,
+                    bool bInvertNormals = false)
                     {
                         FCorner TriangleCorners[3];
                         if (bReverseTriangleWinding)
@@ -2081,6 +2083,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                             TriangleCorners[1] = B;
                             TriangleCorners[2] = C;
                         }
+
                         for (const FCorner& Corner : TriangleCorners)
                         {
                             if (!SourceVertices.IsValidIndex(Corner.Index) ||
@@ -2093,10 +2096,12 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         const int32 FirstIndex = Section.Vertices.Num();
                         for (const FCorner& Corner : TriangleCorners)
                         {
+                            const FVector CornerNormal =
+                                bInvertNormals ? -Corner.Normal : Corner.Normal;
                             AddFaceCorner(
                                 Corner.Index,
                                 SourceVertices,
-                                Corner.Normal,
+                                CornerNormal,
                                 OpenBVEUnitsToCentimeters,
                                 bInvertOpenBVEHorizontalAxis,
                                 Section.Vertices,
@@ -2114,28 +2119,88 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         }
                     };
 
-                if (Corners.Num() > 4 && (Corners.Num() % 3) == 0)
-                {
-                    // Explicit triangle-list representation: (0,1,2), (3,4,5), ...
-                    for (int32 CornerIndex = 0; CornerIndex + 2 < Corners.Num(); CornerIndex += 3)
+                auto AppendFaceTriangle = [&](
+                    const FCorner& A,
+                    const FCorner& B,
+                    const FCorner& C)
                     {
-                        AppendTriangle(
-                            Corners[CornerIndex],
-                            Corners[CornerIndex + 1],
-                            Corners[CornerIndex + 2]);
-                    }
-                }
-                else
+                        AppendTriangle(A, B, C);
+                        if (bTwoSided)
+                        {
+                            // Face2 disables back-face culling in OpenBVE. Procedural
+                            // mesh sections use one-sided materials, so emit the
+                            // opposite winding with reversed normals explicitly.
+                            AppendTriangle(A, C, B, true);
+                        }
+                    };
+
+                const int32 CornerCount = Corners.Num();
+                switch (FaceType)
                 {
-                    // Normal OpenBVE polygon face: triangle or quad (and any
-                    // non-triangle-list polygon) triangulated as a fan.
-                    for (int32 Triangle = 1; Triangle + 1 < Corners.Num(); ++Triangle)
+                case 1: // FaceFlags.Triangles: independent groups of three.
+                    for (int32 I = 0; I + 2 < CornerCount; I += 3)
                     {
-                        AppendTriangle(
-                            Corners[0],
-                            Corners[Triangle],
-                            Corners[Triangle + 1]);
+                        AppendFaceTriangle(Corners[I], Corners[I + 1], Corners[I + 2]);
                     }
+                    if ((CornerCount % 3) != 0)
+                    {
+                        UE_LOG(LogTemp, Verbose,
+                            TEXT("[OpenBVE Face Topology] Ignoring %d trailing corner(s) in Triangles face (mesh %d, flags %d)."),
+                            CornerCount % 3, CurrentMeshId, FaceFlags);
+                    }
+                    break;
+
+                case 2: // FaceFlags.TriangleStrip: alternate winding per triangle.
+                    for (int32 I = 0; I + 2 < CornerCount; ++I)
+                    {
+                        if ((I & 1) == 0)
+                        {
+                            AppendFaceTriangle(Corners[I], Corners[I + 1], Corners[I + 2]);
+                        }
+                        else
+                        {
+                            AppendFaceTriangle(Corners[I + 1], Corners[I], Corners[I + 2]);
+                        }
+                    }
+                    break;
+
+                case 3: // FaceFlags.Quads: independent groups of four.
+                    for (int32 I = 0; I + 3 < CornerCount; I += 4)
+                    {
+                        AppendFaceTriangle(Corners[I], Corners[I + 1], Corners[I + 2]);
+                        AppendFaceTriangle(Corners[I], Corners[I + 2], Corners[I + 3]);
+                    }
+                    if ((CornerCount % 4) != 0)
+                    {
+                        UE_LOG(LogTemp, Verbose,
+                            TEXT("[OpenBVE Face Topology] Ignoring %d trailing corner(s) in Quads face (mesh %d, flags %d)."),
+                            CornerCount % 4, CurrentMeshId, FaceFlags);
+                    }
+                    break;
+
+                case 4: // FaceFlags.QuadStrip: each new pair adds one quad.
+                    for (int32 I = 0; I + 3 < CornerCount; I += 2)
+                    {
+                        // OpenGL quad-strip order is 0,1,3,2 for each quad.
+                        AppendFaceTriangle(Corners[I], Corners[I + 1], Corners[I + 3]);
+                        AppendFaceTriangle(Corners[I], Corners[I + 3], Corners[I + 2]);
+                    }
+                    if (CornerCount < 4 || (CornerCount % 2) != 0)
+                    {
+                        UE_LOG(LogTemp, Verbose,
+                            TEXT("[OpenBVE Face Topology] Incomplete QuadStrip face (corners %d, mesh %d, flags %d)."),
+                            CornerCount, CurrentMeshId, FaceFlags);
+                    }
+                    break;
+
+                case 0: // FaceFlags.Polygon
+                case 5: // FaceFlags.NotSet is treated as a polygon by OpenBVE.
+                default: // Unknown/reserved types retain the polygon fallback.
+                    for (int32 I = 1; I + 1 < CornerCount; ++I)
+                    {
+                        AppendFaceTriangle(Corners[0], Corners[I], Corners[I + 1]);
+                    }
+                    break;
                 }
             }
             CachedSections = &SnapshotSectionCache.Add(
