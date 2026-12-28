@@ -160,10 +160,16 @@ namespace
         const FMatrix& AxisConversion,
         FMatrix& OutConvertedMatrix,
         bool& bOutRotatesAroundOpenBveX,
+        FVector& OutConvertedAnimationAxis,
+        float& OutAnimationAngleDegrees,
+        FMatrix& OutConvertedFixedMatrix,
         FString& OutFailureReason)
     {
         OutFailureReason.Reset();
         bOutRotatesAroundOpenBveX = false;
+        OutConvertedAnimationAxis = FVector::ZeroVector;
+        OutAnimationAngleDegrees = 0.0f;
+        OutConvertedFixedMatrix = FMatrix::Identity;
 
         const TArray<TSharedPtr<FJsonValue>>* AnimatedValues = nullptr;
         if (!Instance.IsValid() ||
@@ -254,6 +260,8 @@ namespace
                     AnimatedAxis,
                     FVector(0.0, -1.0, 0.0))) > 0.98;
         }
+        OutConvertedAnimationAxis = AnimatedAxis;
+        OutAnimationAngleDegrees = FMath::RadiansToDegrees(AnimatedAngle);
 
         // This is a pure rotation matrix, so transpose is its inverse.
         const FMatrix InverseAnimated = ConvertedAnimated.GetTransposed();
@@ -265,6 +273,7 @@ namespace
 
         const FMatrix ConvertedFixed =
             InverseAnimated * ConvertedFull;
+        OutConvertedFixedMatrix = ConvertedFixed;
 
         OutConvertedMatrix =
             InverseAnimated * ConvertedFixed;
@@ -2209,6 +2218,9 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                     {
                         FMatrix ReversedInteriorMatrix;
                         bool bRotatesAroundOpenBveX = false;
+                        FVector ConvertedAnimationAxis = FVector::ZeroVector;
+                        float AnimationAngleDegrees = 0.0f;
+                        FMatrix ConvertedFixedMatrix = FMatrix::Identity;
                         FString InteriorRotationFailureReason;
                         bHasReversedInteriorRotation =
                             TryBuildReversedInteriorRotation(
@@ -2217,6 +2229,9 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                                 AxisConversion,
                                 ReversedInteriorMatrix,
                                 bRotatesAroundOpenBveX,
+                                ConvertedAnimationAxis,
+                                AnimationAngleDegrees,
+                                ConvertedFixedMatrix,
                                 InteriorRotationFailureReason);
 
                         if (bHasReversedInteriorRotation)
@@ -3285,6 +3300,9 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             {
                 FMatrix ReversedInteriorMatrix;
                 bool bRotatesAroundOpenBveX = false;
+                FVector ConvertedAnimationAxis = FVector::ZeroVector;
+                float AnimationAngleDegrees = 0.0f;
+                FMatrix ConvertedFixedMatrix = FMatrix::Identity;
                 FString InteriorRotationFailureReason;
                 const bool bHasAnimatedRotation =
                     TryBuildReversedInteriorRotation(
@@ -3293,6 +3311,9 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         AxisConversion,
                         ReversedInteriorMatrix,
                         bRotatesAroundOpenBveX,
+                        ConvertedAnimationAxis,
+                        AnimationAngleDegrees,
+                        ConvertedFixedMatrix,
                         InteriorRotationFailureReason);
 
                 FMatrix InteriorRotationMatrix =
@@ -3337,6 +3358,52 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                     DebugRotator.Pitch,
                     DebugRotator.Yaw,
                     DebugRotator.Roll);
+
+                if (bHasAnimatedRotation)
+                {
+                    const FVector FixedX(
+                        ConvertedFixedMatrix.M[0][0],
+                        ConvertedFixedMatrix.M[0][1],
+                        ConvertedFixedMatrix.M[0][2]);
+                    const FVector FixedY(
+                        ConvertedFixedMatrix.M[1][0],
+                        ConvertedFixedMatrix.M[1][1],
+                        ConvertedFixedMatrix.M[1][2]);
+                    const FVector FixedZ(
+                        ConvertedFixedMatrix.M[2][0],
+                        ConvertedFixedMatrix.M[2][1],
+                        ConvertedFixedMatrix.M[2][2]);
+                    const FVector FinalX(
+                        InteriorRotationMatrix.M[0][0],
+                        InteriorRotationMatrix.M[0][1],
+                        InteriorRotationMatrix.M[0][2]);
+                    const FVector FinalY(
+                        InteriorRotationMatrix.M[1][0],
+                        InteriorRotationMatrix.M[1][1],
+                        InteriorRotationMatrix.M[1][2]);
+                    const FVector FinalZ(
+                        InteriorRotationMatrix.M[2][0],
+                        InteriorRotationMatrix.M[2][1],
+                        InteriorRotationMatrix.M[2][2]);
+                    UE_LOG(
+                        LogTemp,
+                        Warning,
+                        TEXT("[OpenBVE Needle Transform Debug] Instance=%d Mesh=%d Axis=%s AngleDeg=%.3f XAxisAnimation=%d AnimBasis=(%s)|(%s)|(%s) FixedBasis=(%s)|(%s)|(%s) FinalBasis=(%s)|(%s)|(%s)"),
+                        static_cast<int32>(InstanceIdNumber),
+                        static_cast<int32>(MeshIdNumber),
+                        *ConvertedAnimationAxis.ToString(),
+                        AnimationAngleDegrees,
+                        bRotatesAroundOpenBveX ? 1 : 0,
+                        *FVector(ConvertedAnimated.M[0][0], ConvertedAnimated.M[0][1], ConvertedAnimated.M[0][2]).ToString(),
+                        *FVector(ConvertedAnimated.M[1][0], ConvertedAnimated.M[1][1], ConvertedAnimated.M[1][2]).ToString(),
+                        *FVector(ConvertedAnimated.M[2][0], ConvertedAnimated.M[2][1], ConvertedAnimated.M[2][2]).ToString(),
+                        *FixedX.ToString(),
+                        *FixedY.ToString(),
+                        *FixedZ.ToString(),
+                        *FinalX.ToString(),
+                        *FinalY.ToString(),
+                        *FinalZ.ToString());
+                }
             }
             else
             {
