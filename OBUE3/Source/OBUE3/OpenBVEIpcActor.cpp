@@ -196,7 +196,7 @@ public:
                     CurrentTime - LastStaticSnapshotRefreshTime >= 2.0)
                 {
                     FString RefreshedStaticSnapshot;
-                    if (!SendRequest("{\\"type\\":\\"getStaticObjectSnapshot\\"}\\n",
+                    if (!SendRequest("{\"type\":\"getStaticObjectSnapshot\"}\n",
                         RefreshedStaticSnapshot, 120.0))
                     {
                         if (!bStopRequested)
