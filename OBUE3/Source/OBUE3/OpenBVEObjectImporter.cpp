@@ -598,7 +598,6 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
             IsValid(IpcActor) && IpcActor->StaticObjectSnapshotReceived ? TEXT("true") : TEXT("false"),
             IsValid(IpcActor) ? IpcActor->StaticObjectSnapshotRevision : INDEX_NONE,
             IsValid(IpcActor) && IpcActor->TrainObjectSnapshotReceived ? TEXT("true") : TEXT("false"),
-            IsValid(IpcActor) && IpcActor->TrainObjectSnapshotReceived ? TEXT("true") : TEXT("false"),
             IsValid(IpcActor) ? IpcActor->TrainObjectSnapshotRevision : INDEX_NONE,
             bSnapshotProcessingActive ? TEXT("true") : TEXT("false"),
             bActiveSnapshotIsTrain ? TEXT("true") : TEXT("false"));
