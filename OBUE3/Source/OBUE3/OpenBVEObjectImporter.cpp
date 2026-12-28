@@ -134,8 +134,8 @@ namespace
     {
         for (int32 Column = 0; Column < 3; ++Column)
         {
-            Matrix.M[0][Column] *= -1.0;
             Matrix.M[1][Column] *= -1.0;
+            Matrix.M[2][Column] *= -1.0;
         }
     }
 
@@ -2197,8 +2197,14 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
                         if (bApplyInteriorAnimatedAxisCorrection)
                         {
+                            FQuat ObjectRotation =
+                                FTransform(ConvertedMatrix).GetRotation();
                             ConvertedMatrix = ReversedInteriorMatrix;
                             RotateUnrealZ180(ConvertedMatrix);
+                            const FQuat LocalAxisCorrection(
+                                FVector::ForwardVector,
+                                PI);
+                            ObjectRotation = ObjectRotation * LocalAxisCorrection;
                         }
 
                         UE_LOG(
