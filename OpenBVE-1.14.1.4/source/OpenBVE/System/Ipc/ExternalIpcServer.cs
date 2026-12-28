@@ -142,6 +142,11 @@ namespace OpenBve
 
 		private static int NextMeshId = 0;
 
+		// Dynamic scenery instances keep stable IDs across successive snapshots.
+		private static readonly Dictionary<ObjectState, int> DynamicInstanceIds =
+			new Dictionary<ObjectState, int>();
+		private static int NextDynamicInstanceId = 1000000;
+
 		// A new generation is created for every successful IPC handshake.
 			// Snapshot consumers use it to invalidate mesh IDs cached from an
 		// earlier connection (including an OpenBVE process restart).
@@ -676,6 +681,12 @@ namespace OpenBve
 			{
 				get; set;
 			}
+
+			[DataMember(Name = "dynamicObjects")]
+			public StaticObjectSnapshot DynamicObjects
+			{
+				get; set;
+			}
 			[DataMember(Name = "textureId")]
 			public string TextureId
 			{
@@ -1062,6 +1073,44 @@ namespace OpenBve
 						: BuildObjectSnapshot(
 							Program.Renderer.StaticObjectStates,
 							true)
+				};
+			}
+
+			if (request.Type == "getDynamicObjectSnapshot")
+			{
+				if (Program.Renderer == null)
+				{
+					return new IpcResponse
+					{
+						Type = "dynamicObjectSnapshot",
+						Status = "unavailable",
+						SessionId = CurrentSessionId
+					};
+				}
+
+				// Animated train elements are already exported by getTrainObjectSnapshot.
+				HashSet<ObjectState> activeTrainObjects;
+				GetActiveTrainObjects(out activeTrainObjects);
+
+				List<ObjectState> visibleDynamicObjects =
+					Program.Renderer.DynamicObjectStates
+						.Where(state => state != null &&
+							state.Prototype != null &&
+							state.Prototype.Mesh != null &&
+							!activeTrainObjects.Contains(state) &&
+							Program.Renderer.VisibleObjects.Objects.ContainsKey(state))
+						.ToList();
+
+				return new IpcResponse
+				{
+					Type = "dynamicObjectSnapshot",
+					Status = "ok",
+					SessionId = CurrentSessionId,
+					DynamicObjects = BuildObjectSnapshot(
+						visibleDynamicObjects,
+						false,
+						null,
+						DynamicInstanceIds)
 				};
 			}
 
@@ -1861,7 +1910,8 @@ namespace OpenBve
 		private static StaticObjectSnapshot BuildObjectSnapshot(
 	IEnumerable<ObjectState> states,
 	bool onlyVisible,
-	HashSet<ObjectState> interiorObjects = null)
+	HashSet<ObjectState> interiorObjects = null,
+			Dictionary<ObjectState, int> stableInstanceIds = null)
 		{
 			var result = new StaticObjectSnapshot
            {
@@ -1878,8 +1928,6 @@ namespace OpenBve
 
 			foreach (ObjectState state in states)
 			{
-				int currentInstanceId = instanceId++;
-
 				if (state == null)
 				{
 					continue;
@@ -1889,6 +1937,13 @@ namespace OpenBve
 					!Program.Renderer.VisibleObjects.Objects.ContainsKey(state))
 				{
 					continue;
+				}
+
+				int currentInstanceId = instanceId++;
+				if (stableInstanceIds != null && !stableInstanceIds.TryGetValue(state, out currentInstanceId))
+				{
+					currentInstanceId = NextDynamicInstanceId++;
+					stableInstanceIds.Add(state, currentInstanceId);
 				}
 
 				StaticObject prototype = state.Prototype;
@@ -2024,6 +2079,8 @@ IsInterior =
 		{
 			MeshIds.Clear();
 			NextMeshId = 0;
+			DynamicInstanceIds.Clear();
+			NextDynamicInstanceId = 1000000;
 		}
 
 		private static T Deserialize<T>(string json)
