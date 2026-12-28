@@ -146,15 +146,27 @@ namespace
         const TSharedPtr<FJsonObject>& Instance,
         const FMatrix& SourceMatrix,
         const FMatrix& AxisConversion,
-        FMatrix& OutConvertedMatrix)
+        FMatrix& OutConvertedMatrix,
+        FString& OutFailureReason)
     {
-        TArray<double> AnimatedValues;
-        if (!ReadNumberArray(
-            Instance,
-            TEXT("animatedRotationMatrix"),
-            AnimatedValues) ||
-            AnimatedValues.Num() < 16)
+        OutFailureReason.Reset();
+
+        const TArray<TSharedPtr<FJsonValue>>* AnimatedValues = nullptr;
+        if (!Instance.IsValid() ||
+            !Instance->TryGetArrayField(
+                TEXT("animatedRotationMatrix"),
+                AnimatedValues) ||
+            AnimatedValues == nullptr)
         {
+            OutFailureReason = TEXT("field missing or is not a JSON array");
+            return false;
+        }
+
+        if (AnimatedValues->Num() < 16)
+        {
+            OutFailureReason = FString::Printf(
+                TEXT("array has %d values; expected at least 16"),
+                AnimatedValues->Num());
             return false;
         }
 
@@ -163,8 +175,17 @@ namespace
         {
             for (int32 Column = 0; Column < 4; ++Column)
             {
-                AnimatedSource.M[Row][Column] =
-                    AnimatedValues[Row * 4 + Column];
+                const int32 ValueIndex = Row * 4 + Column;
+                const TSharedPtr<FJsonValue>& Value = (*AnimatedValues)[ValueIndex];
+                if (!Value.IsValid() || Value->Type != EJson::Number)
+                {
+                    OutFailureReason = FString::Printf(
+                        TEXT("array value %d is not numeric"),
+                        ValueIndex);
+                    return false;
+                }
+
+                AnimatedSource.M[Row][Column] = Value->AsNumber();
             }
         }
 
@@ -2123,12 +2144,26 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                     if (bTrainSnapshot && bIsInterior)
                     {
                         FMatrix ReversedInteriorMatrix;
+                        FString InteriorRotationFailureReason;
                         bApplyInteriorAnimatedAxisCorrection =
                             TryBuildReversedInteriorRotation(
                                 Instance,
                                 SourceMatrix,
                                 AxisConversion,
-                                ReversedInteriorMatrix);
+                                ReversedInteriorMatrix,
+                                InteriorRotationFailureReason);
+
+                        const TArray<TSharedPtr<FJsonValue>>* AnimatedMatrixValues = nullptr;
+                        const bool bAnimatedMatrixFieldPresent =
+                            Instance.IsValid() &&
+                            Instance->TryGetArrayField(
+                                TEXT("animatedRotationMatrix"),
+                                AnimatedMatrixValues) &&
+                            AnimatedMatrixValues != nullptr;
+                        const int32 AnimatedMatrixValueCount =
+                            bAnimatedMatrixFieldPresent
+                            ? AnimatedMatrixValues->Num()
+                            : 0;
 
                         if (bApplyInteriorAnimatedAxisCorrection)
                         {
@@ -2139,13 +2174,15 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         UE_LOG(
                             LogTemp,
                             Warning,
-                            TEXT("[OpenBVE Interior Axis Target] Path=Update Instance=%d Mesh=%d TrainSnapshot=%d Interior=%d AnimatedMatrix=%d CorrectionApplied=%d"),
+                            TEXT("[OpenBVE Interior Axis Target] Path=Update Instance=%d Mesh=%d TrainSnapshot=%d Interior=%d AnimatedMatrixField=%d AnimatedMatrixValues=%d CorrectionApplied=%d Failure=%s"),
                             InstanceId,
                             static_cast<int32>(MeshIdNumber),
                             bTrainSnapshot ? 1 : 0,
                             bIsInterior ? 1 : 0,
+                            bAnimatedMatrixFieldPresent ? 1 : 0,
+                            AnimatedMatrixValueCount,
                             bApplyInteriorAnimatedAxisCorrection ? 1 : 0,
-                            bApplyInteriorAnimatedAxisCorrection ? 1 : 0);
+                            bApplyInteriorAnimatedAxisCorrection ? TEXT("none") : *InteriorRotationFailureReason);
                     }
 
                     FQuat ObjectRotation =
