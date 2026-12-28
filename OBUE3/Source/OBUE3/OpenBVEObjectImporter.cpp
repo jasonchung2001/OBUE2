@@ -162,6 +162,7 @@ namespace
         bool& bOutRotatesAroundOpenBveX,
         FVector& OutConvertedAnimationAxis,
         float& OutAnimationAngleDegrees,
+        FMatrix& OutConvertedAnimatedMatrix,
         FMatrix& OutConvertedFixedMatrix,
         FString& OutFailureReason)
     {
@@ -247,6 +248,7 @@ namespace
             AxisConversion.GetTransposed() *
             AnimatedSource *
             AxisConversion;
+        OutConvertedAnimatedMatrix = ConvertedAnimated;
         const FQuat AnimatedRotation =
             FTransform(ConvertedAnimated).GetRotation();
         FVector AnimatedAxis = FVector::ZeroVector;
@@ -2220,7 +2222,9 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         bool bRotatesAroundOpenBveX = false;
                         FVector ConvertedAnimationAxis = FVector::ZeroVector;
                         float AnimationAngleDegrees = 0.0f;
-                        FMatrix ConvertedFixedMatrix = FMatrix::Identity;
+                        FMatrix ConvertedAnimatedMatrix = FMatrix::Identity;
+                        FMatrix ConvertedAnimatedMatrix = FMatrix::Identity;
+                FMatrix ConvertedFixedMatrix = FMatrix::Identity;
                         FString InteriorRotationFailureReason;
                         bHasReversedInteriorRotation =
                             TryBuildReversedInteriorRotation(
@@ -2231,6 +2235,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                                 bRotatesAroundOpenBveX,
                                 ConvertedAnimationAxis,
                                 AnimationAngleDegrees,
+                                ConvertedAnimatedMatrix,
                                 ConvertedFixedMatrix,
                                 InteriorRotationFailureReason);
 
@@ -3313,6 +3318,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         bRotatesAroundOpenBveX,
                         ConvertedAnimationAxis,
                         AnimationAngleDegrees,
+                        ConvertedAnimatedMatrix,
                         ConvertedFixedMatrix,
                         InteriorRotationFailureReason);
 
@@ -3394,9 +3400,9 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         *ConvertedAnimationAxis.ToString(),
                         AnimationAngleDegrees,
                         bRotatesAroundOpenBveX ? 1 : 0,
-                        *FVector(ConvertedAnimated.M[0][0], ConvertedAnimated.M[0][1], ConvertedAnimated.M[0][2]).ToString(),
-                        *FVector(ConvertedAnimated.M[1][0], ConvertedAnimated.M[1][1], ConvertedAnimated.M[1][2]).ToString(),
-                        *FVector(ConvertedAnimated.M[2][0], ConvertedAnimated.M[2][1], ConvertedAnimated.M[2][2]).ToString(),
+                        *FVector(ConvertedAnimatedMatrix.M[0][0], ConvertedAnimatedMatrix.M[0][1], ConvertedAnimatedMatrix.M[0][2]).ToString(),
+                        *FVector(ConvertedAnimatedMatrix.M[1][0], ConvertedAnimatedMatrix.M[1][1], ConvertedAnimatedMatrix.M[1][2]).ToString(),
+                        *FVector(ConvertedAnimatedMatrix.M[2][0], ConvertedAnimatedMatrix.M[2][1], ConvertedAnimatedMatrix.M[2][2]).ToString(),
                         *FixedX.ToString(),
                         *FixedY.ToString(),
                         *FixedZ.ToString(),
