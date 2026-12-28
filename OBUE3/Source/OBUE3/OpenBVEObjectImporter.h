@@ -87,9 +87,11 @@ private:
     bool bHasImportedSnapshot = false;
     int32 LastProcessedSnapshotRevision = INDEX_NONE;
     int32 LastProcessedTrainSnapshotRevision = INDEX_NONE;
+    int32 LastProcessedDynamicSnapshotRevision = INDEX_NONE;
     // Sequential snapshot processing.
     bool bSnapshotProcessingActive = false;
     bool bActiveSnapshotIsTrain = false;
+    bool bActiveSnapshotIsDynamic = false;
     int32 ActiveSnapshotRevision = INDEX_NONE;
     TSharedPtr<FString, ESPMode::ThreadSafe> ActiveSnapshotJson;
 
@@ -97,18 +99,21 @@ private:
     // completion callback updates the parsed-root caches below.
     bool bSnapshotJsonParseInProgress = false;
     bool bPendingJsonParseIsTrain = false;
+    bool bPendingJsonParseIsDynamic = false;
     int32 PendingJsonParseRevision = INDEX_NONE;
     int32 CachedSnapshotJsonLength = 0;
 
     // Cached parsed snapshots, retained while textures are loading.
     TSharedPtr<FJsonObject> CachedSceneryRoot;
     TSharedPtr<FJsonObject> CachedTrainRoot;
+    TSharedPtr<FJsonObject> CachedDynamicRoot;
     TMap<int32, TSharedPtr<FJsonObject>> CachedMeshDefinitions;
     FString CachedSessionId;
 
     // Reuse required-texture discovery while a snapshot waits for texture decoding.
     bool bPreparedTextureWaitCacheValid = false;
     bool bPreparedTextureWaitIsTrain = false;
+    bool bPreparedTextureWaitIsDynamic = false;
     int32 PreparedTextureWaitRevision = INDEX_NONE;
     TSet<FString> PreparedRequiredTextureIds;
 
@@ -119,6 +124,7 @@ private:
 
     int32 CachedSceneryRevision = INDEX_NONE;
     int32 CachedTrainRevision = INDEX_NONE;
+    int32 CachedDynamicRevision = INDEX_NONE;
 
     
 
@@ -127,7 +133,8 @@ private:
     void ImportSnapshotFromJson(
         TSharedPtr<FString, ESPMode::ThreadSafe>& SnapshotJson,
         bool bTrainSnapshot,
-        int32 SnapshotRevision);
+        int32 SnapshotRevision,
+        bool bDynamicSnapshot = false);
 
     void ResetImportedSession(const FString& NewSessionId);
 
@@ -221,6 +228,12 @@ private:
     TArray<TObjectPtr<UProceduralMeshComponent>> ImportedTrainInteriorComponents;
 
     TMap<int32, TObjectPtr<UProceduralMeshComponent>> ImportedTrainComponentsByInstanceId;
+
+    // Runtime animated scenery is tracked independently from static scenery and trains.
+    UPROPERTY(Transient)
+    TArray<TObjectPtr<UProceduralMeshComponent>> ImportedDynamicComponents;
+    TMap<int32, TObjectPtr<UProceduralMeshComponent>> ImportedDynamicComponentsByInstanceId;
+    TMap<int32, int32> DynamicInstanceMeshIds;
 
     FVector ConvertOpenBVEPosition(const FVector& Value) const;
     FVector ConvertOpenBVENormal(const FVector& Value) const;
