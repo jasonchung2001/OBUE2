@@ -740,36 +740,57 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
 
             const FTransform CameraTransform =
                 IsValid(CameraRoot) ? CameraRoot->GetComponentTransform() : FTransform::Identity;
-            if (IsValid(SampleInteriorComponent))
+            UE_LOG(
+                LogTemp,
+                Warning,
+                TEXT("[OpenBVE Interior State] CameraInterior=%s | ModeValid=%s | Visible=%d/%d | Camera=%s"),
+                bIsInteriorCamera ? TEXT("true") : TEXT("false"),
+                IpcActor->CameraState.bInteriorModeValid ? TEXT("true") : TEXT("false"),
+                VisibleInteriorCount,
+                ImportedTrainInteriorComponents.Num(),
+                *CameraTransform.ToHumanReadableString());
+
+            // Log every cab component independently. Component transforms describe
+            // placement in the scene; local bounds and section vertices describe
+            // the geometry before the component transform is applied.
+            for (UProceduralMeshComponent* InteriorComponent : ImportedTrainInteriorComponents)
             {
-                const FBoxSphereBounds ComponentBounds = SampleInteriorComponent->Bounds;
+                if (!IsValid(InteriorComponent))
+                {
+                    continue;
+                }
+
+                FVector LocalBoundsMin = FVector::ZeroVector;
+                FVector LocalBoundsMax = FVector::ZeroVector;
+                InteriorComponent->GetLocalBounds(LocalBoundsMin, LocalBoundsMax);
+
                 UE_LOG(
                     LogTemp,
                     Warning,
-                    TEXT("[OpenBVE Interior State] CameraInterior=%s | ModeValid=%s | Visible=%d/%d | Camera=%s | Sample=%s | Parent=%s | Relative=%s | World=%s | BoundsOrigin=%s | BoundsRadius=%.1f"),
-                    bIsInteriorCamera ? TEXT("true") : TEXT("false"),
-                    IpcActor->CameraState.bInteriorModeValid ? TEXT("true") : TEXT("false"),
-                    VisibleInteriorCount,
-                    ImportedTrainInteriorComponents.Num(),
-                    *CameraTransform.ToHumanReadableString(),
-                    *SampleInteriorComponent->GetName(),
-                    *GetNameSafe(SampleInteriorComponent->GetAttachParent()),
-                    *SampleInteriorComponent->GetRelativeTransform().ToHumanReadableString(),
-                    *SampleInteriorComponent->GetComponentTransform().ToHumanReadableString(),
-                    *ComponentBounds.Origin.ToString(),
-                    ComponentBounds.SphereRadius);
-            }
-            else
-            {
-                UE_LOG(
-                    LogTemp,
-                    Warning,
-                    TEXT("[OpenBVE Interior State] CameraInterior=%s | ModeValid=%s | Visible=%d/%d | Camera=%s | No valid interior component"),
-                    bIsInteriorCamera ? TEXT("true") : TEXT("false"),
-                    IpcActor->CameraState.bInteriorModeValid ? TEXT("true") : TEXT("false"),
-                    VisibleInteriorCount,
-                    ImportedTrainInteriorComponents.Num(),
-                    *CameraTransform.ToHumanReadableString());
+                    TEXT("[OpenBVE Interior Geometry] Component=%s | Parent=%s | Relative=%s | World=%s | LocalMin=%s | LocalMax=%s | Sections=%d"),
+                    *InteriorComponent->GetName(),
+                    *GetNameSafe(InteriorComponent->GetAttachParent()),
+                    *InteriorComponent->GetRelativeTransform().ToHumanReadableString(),
+                    *InteriorComponent->GetComponentTransform().ToHumanReadableString(),
+                    *LocalBoundsMin.ToString(),
+                    *LocalBoundsMax.ToString(),
+                    InteriorComponent->GetNumSections());
+
+                if (FProcMeshSection* Section = InteriorComponent->GetProcMeshSection(0))
+                {
+                    const int32 VertexCountToLog =
+                        FMath::Min(4, Section->ProcVertexBuffer.Num());
+                    for (int32 VertexIndex = 0; VertexIndex < VertexCountToLog; ++VertexIndex)
+                    {
+                        UE_LOG(
+                            LogTemp,
+                            Warning,
+                            TEXT("[OpenBVE Interior Vertex] Component=%s | Section=0 | Vertex=%d | LocalPosition=%s"),
+                            *InteriorComponent->GetName(),
+                            VertexIndex,
+                            *Section->ProcVertexBuffer[VertexIndex].Position.ToString());
+                    }
+                }
             }
             LastInteriorDiagnosticSeconds = InteriorDiagnosticNow;
         }
