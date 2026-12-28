@@ -638,15 +638,14 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
         LastImporterHeartbeatSeconds = ImporterNowSeconds;
     }
 
-    // In interior mode, attach the cab components to the camera while preserving
-    // each component's current world transform. This makes the entire cab move
-    // rigidly with the camera without changing its existing placement.
+    // Keep cab components in world space. Camera mode controls visibility only;
+    // it must not attach or move cab geometry with the camera.
     if (IsValid(IpcActor) &&
         IpcActor->CameraStateValid &&
         IpcActor->CameraState.bInteriorModeValid)
     {
         const bool bIsInteriorCamera = IpcActor->CameraState.bIsInterior;
-        for (UProceduralMeshComponent* Component        for (UProceduralMeshComponent* Component : ImportedTrainComponents)
+        for (UProceduralMeshComponent* Component : ImportedTrainComponents)
         {
             if (!IsValid(Component))
             {
@@ -707,8 +706,12 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
                 }
             }
 
+            const USceneComponent* CameraRootComponent =
+                IsValid(InteriorCameraActor) ? InteriorCameraActor->GetRootComponent() : nullptr;
             const FTransform CameraTransform =
-                IsValid(CameraRoot) ? CameraRoot->GetComponentTransform() : FTransform::Identity;
+                IsValid(CameraRootComponent)
+                    ? CameraRootComponent->GetComponentTransform()
+                    : FTransform::Identity;
             UE_LOG(
                 LogTemp,
                 Warning,
