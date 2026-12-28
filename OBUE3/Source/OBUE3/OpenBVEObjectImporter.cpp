@@ -2059,28 +2059,12 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         SourceMatrix *
                         AxisConversion;
 
-                    if (bTrainSnapshot && bIsInterior)
-                    {
-                        // Interior panel elements also require the pitch-direction
-                        // correction used by the original OpenBVE-to-Unreal mapping.
-                        // Apply it only to cab objects; scenery and exterior objects
-                        // retain their existing conversion path.
-                        FRotator ObjectRotator =
-                            FTransform(ConvertedMatrix).Rotator();
-                        ObjectRotator.Pitch *= -1.0;
+                    FRotator ObjectRotator =
+                        FTransform(ConvertedMatrix).Rotator();
+                    ObjectRotator.Pitch *= -1.0;
 
-                        Component->SetWorldRotation(
-                            GetActorQuat() * ObjectRotator.Quaternion());
-                    }
-                    else
-                    {
-                        FRotator ObjectRotator =
-                            FTransform(ConvertedMatrix).Rotator();
-                        ObjectRotator.Pitch *= -1.0;
-
-                        Component->SetWorldRotation(
-                            GetActorQuat() * ObjectRotator.Quaternion());
-                    }
+                    Component->SetWorldRotation(
+                        GetActorQuat() * ObjectRotator.Quaternion());
                 }
                 }
 
