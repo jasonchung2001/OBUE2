@@ -1212,8 +1212,60 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
     if (!MeshArray || !InstanceArray)
     {
+        FString RootFields;
+        if (Root.IsValid())
+        {
+            for (const TPair<FString, TSharedPtr<FJsonValue>>& Pair : Root->Values)
+            {
+                if (!RootFields.IsEmpty())
+                {
+                    RootFields += TEXT(", ");
+                }
+                RootFields += Pair.Key;
+            }
+        }
+
+        FString SnapshotFields;
+        if (Snapshot.IsValid() && Snapshot != Root)
+        {
+            for (const TPair<FString, TSharedPtr<FJsonValue>>& Pair : Snapshot->Values)
+            {
+                if (!SnapshotFields.IsEmpty())
+                {
+                    SnapshotFields += TEXT(", ");
+                }
+                SnapshotFields += Pair.Key;
+            }
+        }
+
+        const FString JsonPreview = SnapshotJson.IsValid()
+            ? SnapshotJson->Left(600)
+            : TEXT("<no snapshot JSON>");
+
         UE_LOG(LogTemp, Error,
-            TEXT("[OpenBVE Objects] Snapshot is missing meshDefinitions/meshes or instances."));
+            TEXT("[OpenBVE Objects] Invalid %s snapshot revision %d: MeshArray=%d InstanceArray=%d | RootFields=[%s] | NestedFields=[%s] | JSON=%s"),
+            bTrainSnapshot ? TEXT("TRAIN") : (bDynamicSnapshot ? TEXT("DYNAMIC") : TEXT("SCENERY")),
+            SnapshotRevision,
+            MeshArray ? 1 : 0,
+            InstanceArray ? 1 : 0,
+            *RootFields,
+            *SnapshotFields,
+            *JsonPreview);
+
+        // Consume malformed revisions rather than retrying the same response
+        // on every frame. A later poll supplies a new revision.
+        if (bTrainSnapshot)
+        {
+            LastProcessedTrainSnapshotRevision = SnapshotRevision;
+        }
+        else if (bDynamicSnapshot)
+        {
+            LastProcessedDynamicSnapshotRevision = SnapshotRevision;
+        }
+        else
+        {
+            LastProcessedSnapshotRevision = SnapshotRevision;
+        }
         return;
     }
 
