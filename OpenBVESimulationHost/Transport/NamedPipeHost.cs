@@ -214,6 +214,19 @@ namespace OpenBVESimulationHost.Transport
                     StaticObjects = snapshot
                 };
             }
+            if (request.Type == "getDynamicObjectSnapshot")
+            {
+                StaticObjectSnapshot snapshot =
+                    simulation.ReadDynamicObjectSnapshot();
+
+                return new UnrealResponse
+                {
+                    Type = "dynamicObjectSnapshot",
+                    Status = "ok",
+                    DynamicObjects = snapshot
+                };
+            }
+
             if (request.Type == "getTrainObjectSnapshot")
             {
                 StaticObjectSnapshot snapshot =
