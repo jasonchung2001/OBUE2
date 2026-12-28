@@ -127,6 +127,54 @@ namespace
         return true;
     }
 
+    // Reverses only the function-driven rotation of an interior animated object.
+    // OpenBVE composes its animated rotation before the fixed object orientation:
+    // Full = Animated * Fixed. Recover Fixed, then compose Inverse(Animated) * Fixed.
+    static bool TryBuildReversedInteriorRotation(
+        const TSharedPtr<FJsonObject>& Instance,
+        const FMatrix& SourceMatrix,
+        const FMatrix& AxisConversion,
+        FMatrix& OutConvertedMatrix)
+    {
+        TArray<double> AnimatedValues;
+        if (!ReadNumberArray(
+            Instance,
+            TEXT("animatedRotationMatrix"),
+            AnimatedValues) ||
+            AnimatedValues.Num() < 16)
+        {
+            return false;
+        }
+
+        FMatrix AnimatedSource = FMatrix::Identity;
+        for (int32 Row = 0; Row < 4; ++Row)
+        {
+            for (int32 Column = 0; Column < 4; ++Column)
+            {
+                AnimatedSource.M[Row][Column] =
+                    AnimatedValues[Row * 4 + Column];
+            }
+        }
+
+        // This is a pure rotation matrix, so transpose is its inverse.
+        const FMatrix InverseAnimated =
+            (AxisConversion.GetTransposed() *
+                AnimatedSource *
+                AxisConversion).GetTransposed();
+
+        const FMatrix ConvertedFull =
+            AxisConversion.GetTransposed() *
+            SourceMatrix *
+            AxisConversion;
+
+        const FMatrix ConvertedFixed =
+            InverseAnimated * ConvertedFull;
+
+        OutConvertedMatrix =
+            InverseAnimated * ConvertedFixed;
+        return true;
+    }
+
     static bool ReadNumberArrayValue(
         const TSharedPtr<FJsonValue>& JsonValue,
         TArray<double>& OutValues)
@@ -2054,14 +2102,30 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         FPlane(1, 0, 0, 0),
                         FPlane(0, 0, 0, 1));
 
-                    const FMatrix ConvertedMatrix =
+                    FMatrix ConvertedMatrix =
                         AxisConversion.GetTransposed() *
                         SourceMatrix *
                         AxisConversion;
 
+                    if (bTrainSnapshot && bIsInterior)
+                    {
+                        FMatrix ReversedInteriorMatrix;
+                        if (TryBuildReversedInteriorRotation(
+                            Instance,
+                            SourceMatrix,
+                            AxisConversion,
+                            ReversedInteriorMatrix))
+                        {
+                            ConvertedMatrix = ReversedInteriorMatrix;
+                        }
+                    }
+
                     FRotator ObjectRotator =
                         FTransform(ConvertedMatrix).Rotator();
-                    ObjectRotator.Pitch *= -1.0;
+                    if (!(bTrainSnapshot && bIsInterior))
+                    {
+                        ObjectRotator.Pitch *= -1.0;
+                    }
 
                     Component->SetWorldRotation(
                         GetActorQuat() * ObjectRotator.Quaternion());
@@ -3077,12 +3141,21 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
             if (bTrainSnapshot && bIsInterior)
             {
-                // Restore the pitch-direction correction for cab needles. The
-                // previous quaternion-only path omitted this correction, which
-                // caused the needle to appear horizontally reversed.
+                FMatrix ReversedInteriorMatrix;
+                const bool bHasAnimatedRotation =
+                    TryBuildReversedInteriorRotation(
+                        Instance,
+                        SourceMatrix,
+                        AxisConversion,
+                        ReversedInteriorMatrix);
+
+                const FMatrix& InteriorRotationMatrix =
+                    bHasAnimatedRotation
+                    ? ReversedInteriorMatrix
+                    : ConvertedMatrix;
+
                 FRotator ObjectRotator =
-                    FTransform(ConvertedMatrix).Rotator();
-                ObjectRotator.Pitch *= -1.0;
+                    FTransform(InteriorRotationMatrix).Rotator();
 
                 ProcMesh->SetWorldRotation(
                     GetActorQuat() * ObjectRotator.Quaternion());
@@ -3090,8 +3163,9 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                 UE_LOG(
                     LogTemp,
                     Display,
-                    TEXT("[OpenBVE Interior Rotation] Instance=%d | CorrectedRotator=(P=%.2f,Y=%.2f,R=%.2f)"),
+                    TEXT("[OpenBVE Interior Rotation] Instance=%d | AnimatedMatrix=%s | ReversedRotator=(P=%.2f,Y=%.2f,R=%.2f)"),
                     static_cast<int32>(InstanceIdNumber),
+                    bHasAnimatedRotation ? TEXT("used") : TEXT("missing"),
                     ObjectRotator.Pitch,
                     ObjectRotator.Yaw,
                     ObjectRotator.Roll);
