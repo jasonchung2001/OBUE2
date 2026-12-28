@@ -2425,9 +2425,13 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         }
                         if (bHasPosition)
                         {
+                            // The exported modelMatrix translation is already in
+                            // OpenBVE world coordinates. Set it directly; applying
+                            // the train actor transform here would add the train
+                            // origin a second time. KeepWorldTransform preserves
+                            // this world position while the parent carries the cab.
                             Component->SetWorldLocation(
-                                TrainActor->GetActorTransform().TransformPosition(
-                                    ConvertOpenBVEPosition(OpenBVEPosition)));
+                                ConvertOpenBVEPosition(OpenBVEPosition));
                         }
                     }
                     else if (bHasPosition)
@@ -3520,9 +3524,12 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             ProcMesh->AttachToComponent(
                 TrainActor->GetRootComponent(),
                 FAttachmentTransformRules::KeepWorldTransform);
+            // The exported modelMatrix translation is already in
+            // OpenBVE world coordinates. Do not transform it by the train
+            // actor again; attachment preserves this world position and lets
+            // the train carry the cab from its correct relative offset.
             ProcMesh->SetWorldLocation(
-                TrainActor->GetActorTransform().TransformPosition(
-                    ConvertOpenBVEPosition(OpenBVEPosition)));
+                ConvertOpenBVEPosition(OpenBVEPosition));
         }
         else
         {
