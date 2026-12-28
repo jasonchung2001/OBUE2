@@ -1083,24 +1083,34 @@ bool AOpenBVEIpcActor::ParseStateResponse(
         // Do not let a missing or malformed camera-mode field silently
         // default to exterior mode. Camera transform and mode validity are
         // independent because the importer uses the latter to hide the cab.
+        const bool bPreviousInteriorModeValid = CameraState.bInteriorModeValid;
+        const bool bPreviousInteriorMode = CameraState.bIsInterior;
         CameraState.bInteriorModeValid = Camera->TryGetBoolField(
             TEXT("isInterior"),
             CameraState.bIsInterior);
 
-        if (!CameraState.bInteriorModeValid)
+        static bool bLoggedCameraModeState = false;
+        static bool bLastLoggedInteriorModeValid = false;
+        static bool bLastLoggedInteriorMode = false;
+        if (!bLoggedCameraModeState ||
+            bLastLoggedInteriorModeValid != CameraState.bInteriorModeValid ||
+            (CameraState.bInteriorModeValid &&
+                bLastLoggedInteriorMode != CameraState.bIsInterior))
         {
             UE_LOG(
                 LogTemp,
-                Verbose,
-                TEXT("[OpenBVE Camera] Camera transform received, but isInterior is missing or invalid. Cab visibility will be preserved."));
-        }
-        else
-        {
-            UE_LOG(
-                LogTemp,
-                Verbose,
-                TEXT("[OpenBVE Camera] Interior mode parsed: %s"),
-                CameraState.bIsInterior ? TEXT("true") : TEXT("false"));
+                Warning,
+                TEXT("[OpenBVE Camera Mode] ParseValid=%s | IsInterior=%s | PreviousValid=%s | PreviousInterior=%s | CameraXYZ=(%.3f, %.3f, %.3f)"),
+                CameraState.bInteriorModeValid ? TEXT("true") : TEXT("false"),
+                CameraState.bIsInterior ? TEXT("true") : TEXT("false"),
+                bPreviousInteriorModeValid ? TEXT("true") : TEXT("false"),
+                bPreviousInteriorMode ? TEXT("true") : TEXT("false"),
+                CameraState.X,
+                CameraState.Y,
+                CameraState.Z);
+            bLoggedCameraModeState = true;
+            bLastLoggedInteriorModeValid = CameraState.bInteriorModeValid;
+            bLastLoggedInteriorMode = CameraState.bIsInterior;
         }
 
         CameraStateValid = true;
