@@ -127,15 +127,15 @@ namespace
         return true;
     }
 
-    // Negate the Unreal-space X and Z basis rows component-by-component.
-    // Keep the Y basis and translation unchanged. This is deliberately a direct
-    // matrix-value correction, not an additional quaternion rotation.
-    static void NegateUnrealXZBasis(FMatrix& Matrix)
+    // Apply a 180-degree rotation around Unreal Z to the object's basis.
+    // In this row-based matrix representation, this negates the Unreal X and
+    // Y basis rows while preserving Z and translation.
+    static void RotateUnrealZ180(FMatrix& Matrix)
     {
         for (int32 Column = 0; Column < 3; ++Column)
         {
             Matrix.M[0][Column] *= -1.0;
-            Matrix.M[2][Column] *= -1.0;
+            Matrix.M[1][Column] *= -1.0;
         }
     }
 
@@ -2198,7 +2198,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         if (bApplyInteriorAnimatedAxisCorrection)
                         {
                             ConvertedMatrix = ReversedInteriorMatrix;
-                            NegateUnrealXZBasis(ConvertedMatrix);
+                            RotateUnrealZ180(ConvertedMatrix);
                         }
 
                         UE_LOG(
@@ -3257,7 +3257,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
                 if (bHasAnimatedRotation)
                 {
-                    NegateUnrealXZBasis(InteriorRotationMatrix);
+                    RotateUnrealZ180(InteriorRotationMatrix);
                 }
 
                 UE_LOG(
@@ -3285,7 +3285,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                     TEXT("[OpenBVE Interior Rotation] Instance=%d | AnimatedMatrix=%s | BasisCorrection=%s | Rotator=(P=%.2f,Y=%.2f,R=%.2f)"),
                     static_cast<int32>(InstanceIdNumber),
                     bHasAnimatedRotation ? TEXT("used") : TEXT("missing"),
-                    bHasAnimatedRotation ? TEXT("Negate Unreal X/Z basis rows") : TEXT("none"),
+                    bHasAnimatedRotation ? TEXT("180-degree rotation around Unreal Z") : TEXT("none"),
                     DebugRotator.Pitch,
                     DebugRotator.Yaw,
                     DebugRotator.Roll);
