@@ -573,16 +573,6 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
         }
     }
 
-    // Run after the camera tick so its latest transform is applied before the
-    // attached cab components are evaluated for this frame.
-    if (IsValid(InteriorCameraActor) && !bInteriorCameraTickPrerequisiteAdded)
-    {
-        PrimaryActorTick.AddPrerequisite(
-            InteriorCameraActor,
-            InteriorCameraActor->PrimaryActorTick);
-        bInteriorCameraTickPrerequisiteAdded = true;
-    }
-
     // Low-frequency heartbeat to distinguish an inactive importer from a
     // snapshot-dispatch problem and to expose every condition of the interior
     // camera-state gate. Keep this outside all import/IPC gates.
@@ -656,10 +646,7 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
         IpcActor->CameraState.bInteriorModeValid)
     {
         const bool bIsInteriorCamera = IpcActor->CameraState.bIsInterior;
-        USceneComponent* CameraRoot =
-            IsValid(InteriorCameraActor) ? InteriorCameraActor->GetRootComponent() : nullptr;
-
-        for (UProceduralMeshComponent* Component : ImportedTrainComponents)
+        for (UProceduralMeshComponent* Component        for (UProceduralMeshComponent* Component : ImportedTrainComponents)
         {
             if (!IsValid(Component))
             {
@@ -672,31 +659,13 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
             const bool bShouldBeVisible =
                 bIsInteriorCamera ? bIsInteriorComponent : !bIsInteriorComponent;
 
-            // Keep interior components attached even while hidden in exterior mode.
-            // This preserves their camera-relative placement when the user switches
-            // back into the cab after the camera has moved outside.
-            if (bIsInteriorComponent && IsValid(CameraRoot) &&
-                Component->GetAttachParent() != CameraRoot)
+            // Cab geometry remains in world space and must not inherit camera motion.
+            // Detach any component left attached by an earlier implementation.
+            if (bIsInteriorComponent && IsValid(InteriorCameraActor) &&
+                Component->GetAttachParent() == InteriorCameraActor->GetRootComponent())
             {
-                const bool bAttached = Component->AttachToComponent(
-                    CameraRoot,
-                    FAttachmentTransformRules::KeepWorldTransform);
-                if (bAttached)
-                {
-                    UE_LOG(
-                        LogTemp,
-                        Display,
-                        TEXT("[OpenBVE Interior Follow] Attached cab component to camera | %s"),
-                        *Component->GetName());
-                }
-                else
-                {
-                    UE_LOG(
-                        LogTemp,
-                        Warning,
-                        TEXT("[OpenBVE Interior Follow] Failed to attach cab component | %s"),
-                        *Component->GetName());
-                }
+                Component->DetachFromComponent(
+                    FDetachmentTransformRules::KeepWorldTransform);
             }
 
             // Avoid redundant visibility changes, which can enqueue render-state work.
@@ -2420,22 +2389,10 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         bHasPosition = true;
                     }
 
-                    // Interior instance positions are already expressed in the
-                    // train-relative coordinate space used by the cab mesh. Do not
-                    // add IpcActor->WorldX/Y/Z: doing so applies the train's world
-                    // translation a second time (approximately 9 m in the current test).
-                    // Once attached to the camera, preserve the cab component's
-                    // relative location. Reapplying snapshot world positions here
-                    // would reset that relative offset at the snapshot update rate,
-                    // making the cab appear to lag behind the camera as the train moves.
-                    const bool bInteriorAttachedToCamera =
-                        bTrainSnapshot &&
-                        bIsInterior &&
-                        IsValid(InteriorCameraActor) &&
-                        Component->GetAttachParent() ==
-                            InteriorCameraActor->GetRootComponent();
-
-                    if (bHasPosition && !bInteriorAttachedToCamera)
+                    // Interior positions are train-relative. Apply each incoming
+                    // snapshot as a world-space transform, without adding the train
+                    // origin a second time. Camera movement must not move cab geometry.
+                    if (bHasPosition)
                     {
                         Component->SetWorldLocation(
                             GetActorTransform().TransformPosition(
@@ -2536,29 +2493,10 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         ObjectRotation = ObjectRotator.Quaternion();
                     }
 
-                    if (bInteriorAttachedToCamera)
-                    {
-                        // Only animated cab rotations should continue changing after
-                        // attachment. Keep the established OpenBVE-to-Unreal rotation
-                        // conversion, but express the result in camera-local space.
-                        // Static cab components retain their original relative rotation.
-                        if (bHasInteriorAnimationMetadata &&
-                            IsValid(InteriorCameraActor->GetRootComponent()))
-                        {
-                            const FQuat DesiredWorldRotation =
-                                GetActorQuat() * ObjectRotation;
-                            const FQuat CameraWorldRotation =
-                                InteriorCameraActor->GetRootComponent()->GetComponentQuat();
-                            Component->SetRelativeRotation(
-                                CameraWorldRotation.Inverse() *
-                                DesiredWorldRotation);
-                        }
-                    }
-                    else
-                    {
-                        Component->SetWorldRotation(
-                            GetActorQuat() * ObjectRotation);
-                    }
+                    // Keep cab rotations in world space; do not express them
+                    // relative to the camera.
+                    Component->SetWorldRotation(
+                        GetActorQuat() * ObjectRotation);
                 }
                 }
 
