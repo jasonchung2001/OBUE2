@@ -321,6 +321,19 @@ namespace
             AxisConversion;
         OutConvertedFixedMatrix = ConvertedFull;
         OutConvertedMatrix = ConvertedFull;
+
+        // Test correction for interior objects animated around OpenBVE X:
+        // negate Unreal X and Y basis axes while preserving translation.
+        // This is a 180-degree basis correction around Unreal Z.
+        if (bOutRotatesAroundOpenBveX)
+        {
+            for (int32 Column = 0; Column < 3; ++Column)
+            {
+                OutConvertedMatrix.M[0][Column] *= -1.0;
+                OutConvertedMatrix.M[1][Column] *= -1.0;
+            }
+        }
+
         return true;
     }
 
