@@ -104,6 +104,11 @@ struct FOpenBVECameraState
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "OpenBVE|Camera")
     bool bIsInterior = false;
+
+    // True only when the IPC payload actually contains a valid isInterior field.
+    // Camera transform validity and camera-mode validity are tracked separately.
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "OpenBVE|Camera")
+    bool bInteriorModeValid = false;
 };
 
 UCLASS()
