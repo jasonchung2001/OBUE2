@@ -1727,28 +1727,90 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
     TMap<int32, TSharedPtr<FJsonObject>>& MeshesById = CachedMeshDefinitions;
 
     const double MeshCacheUpdateStartSeconds = FPlatformTime::Seconds();
+    const int32 MeshCacheSizeBefore = MeshesById.Num();
+    int32 ValidMeshObjectCount = 0;
+    int32 InvalidMeshObjectCount = 0;
+    int32 MissingMeshIdCount = 0;
+    int32 NewMeshDefinitionCount = 0;
+    int32 ExistingMeshDefinitionCount = 0;
+    uint64 MeshValidationCycles = 0;
+    uint64 MeshObjectExtractionCycles = 0;
+    uint64 MeshIdLookupCycles = 0;
+    uint64 MeshCacheFindCycles = 0;
+    uint64 MeshCacheAddCycles = 0;
 
     for (const TSharedPtr<FJsonValue>& MeshValue : *MeshArray)
     {
-        if (!MeshValue.IsValid() || MeshValue->Type != EJson::Object)
+        uint64 OperationStartCycles = FPlatformTime::Cycles64();
+        const bool bValidMeshValue =
+            MeshValue.IsValid() && MeshValue->Type == EJson::Object;
+        MeshValidationCycles += FPlatformTime::Cycles64() - OperationStartCycles;
+
+        if (!bValidMeshValue)
         {
+            ++InvalidMeshObjectCount;
             continue;
         }
 
+        OperationStartCycles = FPlatformTime::Cycles64();
         TSharedPtr<FJsonObject> Mesh = MeshValue->AsObject();
+        MeshObjectExtractionCycles += FPlatformTime::Cycles64() - OperationStartCycles;
+
+        if (!Mesh.IsValid())
+        {
+            ++InvalidMeshObjectCount;
+            continue;
+        }
+
+        ++ValidMeshObjectCount;
         double MeshIdNumber = INDEX_NONE;
 
-        if (Mesh.IsValid() &&
-            Mesh->TryGetNumberField(TEXT("meshId"), MeshIdNumber))
-        {
-            const int32 MeshId = static_cast<int32>(MeshIdNumber);
+        OperationStartCycles = FPlatformTime::Cycles64();
+        const bool bHasMeshId =
+            Mesh->TryGetNumberField(TEXT("meshId"), MeshIdNumber);
+        MeshIdLookupCycles += FPlatformTime::Cycles64() - OperationStartCycles;
 
-            MeshesById.Add(MeshId, Mesh);
+        if (!bHasMeshId)
+        {
+            ++MissingMeshIdCount;
+            continue;
         }
+
+        const int32 MeshId = static_cast<int32>(MeshIdNumber);
+
+        OperationStartCycles = FPlatformTime::Cycles64();
+        const bool bMeshAlreadyCached = MeshesById.Find(MeshId) != nullptr;
+        MeshCacheFindCycles += FPlatformTime::Cycles64() - OperationStartCycles;
+
+        if (bMeshAlreadyCached)
+        {
+            ++ExistingMeshDefinitionCount;
+        }
+        else
+        {
+            ++NewMeshDefinitionCount;
+        }
+
+        // Preserve the existing replacement behavior while measuring the
+        // lookup and insertion costs independently.
+        OperationStartCycles = FPlatformTime::Cycles64();
+        MeshesById.Add(MeshId, Mesh);
+        MeshCacheAddCycles += FPlatformTime::Cycles64() - OperationStartCycles;
     }
 
     const double MeshCacheUpdateMs =
         (FPlatformTime::Seconds() - MeshCacheUpdateStartSeconds) * 1000.0;
+    const double MeshValidationMs =
+        FPlatformTime::ToMilliseconds64(MeshValidationCycles);
+    const double MeshObjectExtractionMs =
+        FPlatformTime::ToMilliseconds64(MeshObjectExtractionCycles);
+    const double MeshIdLookupMs =
+        FPlatformTime::ToMilliseconds64(MeshIdLookupCycles);
+    const double MeshCacheFindMs =
+        FPlatformTime::ToMilliseconds64(MeshCacheFindCycles);
+    const double MeshCacheAddMs =
+        FPlatformTime::ToMilliseconds64(MeshCacheAddCycles);
+    const int32 MeshCacheSizeAfter = MeshesById.Num();
 
     // Identify the meshes referenced by this snapshot. Their textures are
     // required for correct material selection (especially texture alpha).
@@ -1889,10 +1951,22 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         UE_LOG(
             LogTemp,
             Display,
-            TEXT("[OpenBVE PERF] %s | Snapshot preparation: %.1f ms | Mesh cache: %.2f ms | Instance scan: %.2f ms | Texture discovery: %.2f ms | Instances: %d | Mesh definitions: %d | Required textures: %d | Missing textures: %d"),
+            TEXT("[OpenBVE PERF] %s | Snapshot preparation: %.1f ms | Mesh cache: %.2f ms | Validate: %.3f ms | AsObject: %.3f ms | Read meshId: %.3f ms | Find: %.3f ms | Add: %.3f ms | Mesh objects valid/invalid: %d/%d | IDs missing: %d | IDs new/existing: %d/%d | Cache size: %d->%d | Instance scan: %.2f ms | Texture discovery: %.2f ms | Instances: %d | Mesh definitions: %d | Required textures: %d | Missing textures: %d"),
             bTrainSnapshot ? TEXT("TRAIN") : TEXT("SCENERY"),
             SnapshotPreparationMs,
             MeshCacheUpdateMs,
+            MeshValidationMs,
+            MeshObjectExtractionMs,
+            MeshIdLookupMs,
+            MeshCacheFindMs,
+            MeshCacheAddMs,
+            ValidMeshObjectCount,
+            InvalidMeshObjectCount,
+            MissingMeshIdCount,
+            NewMeshDefinitionCount,
+            ExistingMeshDefinitionCount,
+            MeshCacheSizeBefore,
+            MeshCacheSizeAfter,
             InstanceMeshScanMs,
             TextureDiscoveryMs,
             InstanceArray ? InstanceArray->Num() : 0,
