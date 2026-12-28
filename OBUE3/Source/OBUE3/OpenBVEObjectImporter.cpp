@@ -1722,126 +1722,11 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         InstanceArray ? InstanceArray->Num() : -1
     );
 
-    if (bTrainSnapshot && InstanceArray && InstanceArray->Num() > 0)
-    {
-        int32 FieldsPresent = 0;
-        int32 BooleanReadsSuccessful = 0;
-        int32 InteriorTrueCount = 0;
-
-        int32 FirstInteriorIndex = INDEX_NONE;
-        int32 FirstInteriorInstanceId = INDEX_NONE;
-        int32 FirstInteriorMeshId = INDEX_NONE;
-
-        for (int32 Index = 0; Index < InstanceArray->Num(); ++Index)
-        {
-            if (!(*InstanceArray)[Index].IsValid())
-            {
-                continue;
-            }
-
-            const TSharedPtr<FJsonObject> Instance =
-                (*InstanceArray)[Index]->AsObject();
-
-            if (bTrainSnapshot && Index == 209 && Instance.IsValid())
-            {
-                FString FieldNames;
-
-                for (const TPair<FString, TSharedPtr<FJsonValue>>& Pair : Instance->Values)
-                {
-                    if (!FieldNames.IsEmpty())
-                    {
-                        FieldNames += TEXT(", ");
-                    }
-
-                    FieldNames += Pair.Key;
-                }
-
-                FString InteriorValue;
-                FString UpperInteriorValue;
-
-                const bool bLowerFound =
-                    Instance->TryGetStringField(TEXT("isInterior"), InteriorValue);
-
-                const bool bUpperFound =
-                    Instance->TryGetStringField(TEXT("IsInterior"), UpperInteriorValue);
-
-                UE_LOG(
-                    LogTemp,
-                    Warning,
-                    TEXT("[OpenBVE Interior Fields] Index=209 | Keys=[%s] | lower found=%d value=%s | upper found=%d value=%s"),
-                    *FieldNames,
-                    bLowerFound ? 1 : 0,
-                    *InteriorValue,
-                    bUpperFound ? 1 : 0,
-                    *UpperInteriorValue
-                );
-            }
-
-            if (!Instance.IsValid())
-            {
-                continue;
-            }
-
-            if (Instance->HasField(TEXT("isInterior")))
-            {
-                ++FieldsPresent;
-            }
-
-            bool bIsInterior = false;
-
-            if (Instance->TryGetBoolField(
-                TEXT("isInterior"),
-                bIsInterior))
-            {
-                ++BooleanReadsSuccessful;
-
-                if (bIsInterior)
-                {
-                    ++InteriorTrueCount;
-
-                    if (FirstInteriorIndex == INDEX_NONE)
-                    {
-                        FirstInteriorIndex = Index;
-
-                        double InstanceId = -1;
-                        double MeshId = -1;
-
-                        Instance->TryGetNumberField(
-                            TEXT("instanceId"),
-                            InstanceId);
-
-                        Instance->TryGetNumberField(
-                            TEXT("meshId"),
-                            MeshId);
-
-                        FirstInteriorInstanceId =
-                            static_cast<int32>(InstanceId);
-
-                        FirstInteriorMeshId =
-                            static_cast<int32>(MeshId);
-                    }
-                }
-            }
-        }
-
-        UE_LOG(
-            LogTemp,
-            Warning,
-            TEXT("[OpenBVE Interior Trace] Train instances=%d | Fields present=%d | Boolean reads=%d | Interior true=%d | First interior index=%d | InstanceId=%d | MeshId=%d"),
-            InstanceArray->Num(),
-            FieldsPresent,
-            BooleanReadsSuccessful,
-            InteriorTrueCount,
-            FirstInteriorIndex,
-            FirstInteriorInstanceId,
-            FirstInteriorMeshId
-        );
-    }
     const int32 CachedMeshDefinitionCountBefore = CachedMeshDefinitions.Num();
-    TSet<int32> IncomingMeshDefinitionIds;
-
     TMap<int32, TSharedPtr<FJsonObject>> MeshesById =
         CachedMeshDefinitions;
+
+    const double MeshCacheUpdateStartSeconds = FPlatformTime::Seconds();
 
     for (const TSharedPtr<FJsonValue>& MeshValue : *MeshArray)
     {
@@ -1858,17 +1743,21 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         {
             const int32 MeshId = static_cast<int32>(MeshIdNumber);
 
-            IncomingMeshDefinitionIds.Add(MeshId);
             CachedMeshDefinitions.Add(MeshId, Mesh);
             MeshesById.Add(MeshId, Mesh);
         }
     }
+
+    const double MeshCacheUpdateMs =
+        (FPlatformTime::Seconds() - MeshCacheUpdateStartSeconds) * 1000.0;
 
     // Identify the meshes referenced by this snapshot. Their textures are
     // required for correct material selection (especially texture alpha).
     // Other mesh textures are still requested in advance, but must not hold
     // up importing the current snapshot.
     TSet<int32> SnapshotMeshIds;
+
+    const double InstanceMeshScanStartSeconds = FPlatformTime::Seconds();
 
     for (const TSharedPtr<FJsonValue>& InstanceValue : *InstanceArray)
     {
@@ -1887,108 +1776,10 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         }
     }
 
-    // Audit the exact ID relationship before geometry creation. This distinguishes
-    // definitions absent from the current payload from definitions missing in the
-    // persistent cache, and records representative unresolved instance references.
-    int32 MatchedSnapshotMeshIdCount = 0;
-    TArray<int32> MissingSnapshotMeshIdSamples;
-    TArray<int32> IncomingMeshIdSamples;
+    const double InstanceMeshScanMs =
+        (FPlatformTime::Seconds() - InstanceMeshScanStartSeconds) * 1000.0;
 
-    for (int32 MeshId : SnapshotMeshIds)
-    {
-        if (MeshesById.Contains(MeshId))
-        {
-            ++MatchedSnapshotMeshIdCount;
-        }
-        else if (MissingSnapshotMeshIdSamples.Num() < 12)
-        {
-            MissingSnapshotMeshIdSamples.Add(MeshId);
-        }
-    }
-
-    for (int32 MeshId : IncomingMeshDefinitionIds)
-    {
-        if (IncomingMeshIdSamples.Num() >= 12)
-        {
-            break;
-        }
-        IncomingMeshIdSamples.Add(MeshId);
-    }
-
-    FString MissingMeshIdSampleText;
-    for (int32 Index = 0; Index < MissingSnapshotMeshIdSamples.Num(); ++Index)
-    {
-        if (Index > 0)
-        {
-            MissingMeshIdSampleText += TEXT(",");
-        }
-        MissingMeshIdSampleText += FString::FromInt(MissingSnapshotMeshIdSamples[Index]);
-    }
-
-    FString IncomingMeshIdSampleText;
-    for (int32 Index = 0; Index < IncomingMeshIdSamples.Num(); ++Index)
-    {
-        if (Index > 0)
-        {
-            IncomingMeshIdSampleText += TEXT(",");
-        }
-        IncomingMeshIdSampleText += FString::FromInt(IncomingMeshIdSamples[Index]);
-    }
-
-    FString UnmatchedInstanceSampleText;
-    for (const TSharedPtr<FJsonValue>& InstanceValue : *InstanceArray)
-    {
-        if (!InstanceValue.IsValid() || InstanceValue->Type != EJson::Object)
-        {
-            continue;
-        }
-
-        const TSharedPtr<FJsonObject> Instance = InstanceValue->AsObject();
-        double MeshIdNumber = INDEX_NONE;
-        double InstanceIdNumber = INDEX_NONE;
-        if (!Instance.IsValid() ||
-            !Instance->TryGetNumberField(TEXT("meshId"), MeshIdNumber))
-        {
-            continue;
-        }
-
-        const int32 MeshId = static_cast<int32>(MeshIdNumber);
-        if (MeshesById.Contains(MeshId))
-        {
-            continue;
-        }
-
-        Instance->TryGetNumberField(TEXT("instanceId"), InstanceIdNumber);
-        if (!UnmatchedInstanceSampleText.IsEmpty())
-        {
-            UnmatchedInstanceSampleText += TEXT(",");
-        }
-        UnmatchedInstanceSampleText += FString::Printf(
-            TEXT("%d:%d"),
-            static_cast<int32>(InstanceIdNumber),
-            MeshId);
-
-        if (UnmatchedInstanceSampleText.Len() >= 160)
-        {
-            break;
-        }
-    }
-
-    UE_LOG(
-        LogTemp,
-        Warning,
-        TEXT("[OpenBVE Mesh ID Audit] Snapshot=%s | Revision=%d | CacheBefore=%d | IncomingDefinitions=%d | CacheAfter=%d | ReferencedUnique=%d | Matched=%d | Unmatched=%d | IncomingSample=[%s] | MissingMeshIdSample=[%s] | UnmatchedInstance:MeshSample=[%s]"),
-        bTrainSnapshot ? TEXT("TRAIN") : (bDynamicSnapshot ? TEXT("DYNAMIC") : TEXT("SCENERY")),
-        SnapshotRevision,
-        CachedMeshDefinitionCountBefore,
-        IncomingMeshDefinitionIds.Num(),
-        MeshesById.Num(),
-        SnapshotMeshIds.Num(),
-        MatchedSnapshotMeshIdCount,
-        SnapshotMeshIds.Num() - MatchedSnapshotMeshIdCount,
-        *IncomingMeshIdSampleText,
-        *MissingMeshIdSampleText,
-        *UnmatchedInstanceSampleText);
+    const double TextureDiscoveryStartSeconds = FPlatformTime::Seconds();
 
     TSet<FString> RequiredTextureIds;
 
@@ -2047,56 +1838,8 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         }
     }
 
-    // Log material texture IDs during snapshot preparation, rather than during
-    // component creation. Existing train components skip material creation on
-    // later snapshots, but their source material definitions are still available here.
-    if (bTrainSnapshot)
-    {
-        for (int32 MeshId : SnapshotMeshIds)
-        {
-            const TSharedPtr<FJsonObject>* Mesh = MeshesById.Find(MeshId);
-            if (!Mesh || !Mesh->IsValid())
-            {
-                continue;
-            }
-
-            const TArray<TSharedPtr<FJsonValue>>* Materials =
-                GetArrayField(*Mesh, TEXT("materials"));
-
-            if (!Materials)
-            {
-                continue;
-            }
-
-            for (int32 MaterialIndex = 0;
-                MaterialIndex < Materials->Num();
-                ++MaterialIndex)
-            {
-                const TSharedPtr<FJsonValue>& MaterialValue = (*Materials)[MaterialIndex];
-                if (!MaterialValue.IsValid() ||
-                    MaterialValue->Type != EJson::Object)
-                {
-                    continue;
-                }
-
-                const TSharedPtr<FJsonObject> MaterialObject =
-                    MaterialValue->AsObject();
-
-                FString DaytimeTextureId;
-                FString NighttimeTextureId;
-
-                MaterialObject->TryGetStringField(
-                    TEXT("daytimeTextureId"),
-                    DaytimeTextureId);
-
-                MaterialObject->TryGetStringField(
-                    TEXT("nighttimeTextureId"),
-                    NighttimeTextureId);
-
-                
-            }
-        }
-    }
+    const double TextureDiscoveryMs =
+        (FPlatformTime::Seconds() - TextureDiscoveryStartSeconds) * 1000.0;
 
     if (IsValid(IpcActor))
     {
@@ -2147,9 +1890,12 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         UE_LOG(
             LogTemp,
             Display,
-            TEXT("[OpenBVE PERF] %s | Snapshot preparation: %.1f ms | Instances: %d | Mesh definitions: %d | Required textures: %d | Missing textures: %d"),
+            TEXT("[OpenBVE PERF] %s | Snapshot preparation: %.1f ms | Mesh cache: %.2f ms | Instance scan: %.2f ms | Texture discovery: %.2f ms | Instances: %d | Mesh definitions: %d | Required textures: %d | Missing textures: %d"),
             bTrainSnapshot ? TEXT("TRAIN") : TEXT("SCENERY"),
             SnapshotPreparationMs,
+            MeshCacheUpdateMs,
+            InstanceMeshScanMs,
+            TextureDiscoveryMs,
             InstanceArray ? InstanceArray->Num() : 0,
             MeshArray ? MeshArray->Num() : 0,
             RequiredTextureIds.Num(),
