@@ -333,6 +333,15 @@ namespace
                 OutConvertedMatrix.M[Row][0] *= -1.0;
                 OutConvertedMatrix.M[Row][1] *= -1.0;
             }
+
+            // The original OpenBVE local Y axis maps to Unreal local Z.
+            // Apply a further 180-degree rotation about that local axis:
+            // reverse the local X and Y basis vectors, not the position.
+            for (int32 Column = 0; Column < 4; ++Column)
+            {
+                OutConvertedMatrix.M[0][Column] *= -1.0;
+                OutConvertedMatrix.M[1][Column] *= -1.0;
+            }
         }
 
         return true;
