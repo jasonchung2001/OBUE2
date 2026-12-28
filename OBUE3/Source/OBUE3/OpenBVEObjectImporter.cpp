@@ -1722,9 +1722,9 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         InstanceArray ? InstanceArray->Num() : -1
     );
 
-    const int32 CachedMeshDefinitionCountBefore = CachedMeshDefinitions.Num();
-    TMap<int32, TSharedPtr<FJsonObject>> MeshesById =
-        CachedMeshDefinitions;
+    // Use the persistent mesh-definition cache directly. Copying the
+    // complete map for every snapshot adds avoidable game-thread work.
+    TMap<int32, TSharedPtr<FJsonObject>>& MeshesById = CachedMeshDefinitions;
 
     const double MeshCacheUpdateStartSeconds = FPlatformTime::Seconds();
 
