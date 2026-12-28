@@ -121,7 +121,7 @@ public:
                 {
                     const double StateRequestStartSeconds = FPlatformTime::Seconds();
                     FString StateResponse;
-                    if (!SendRequest("{\\"type\\":\\"getTrainState\\"}\\n", StateResponse, 15.0))
+                    if (!SendRequest("{\"type\":\"getTrainState\"}\n", StateResponse, 15.0))
                     {
                         if (!bStopRequested)
                         {
@@ -1031,25 +1031,15 @@ bool AOpenBVEIpcActor::ParseStateResponse(
         ResponseStatus
     );
 
-    if (ResponseType != TEXT("state")
+    if (ResponseType != TEXT("trainState")
         || ResponseStatus != TEXT("ok"))
     {
         return false;
     }
 
-    // Retrieve the state object.
-    const TSharedPtr<FJsonObject>* StateObject = nullptr;
-
-    if (!RootObject->TryGetObjectField(
-        TEXT("state"),
-        StateObject)
-        || !StateObject
-        || !StateObject->IsValid())
-    {
-        return false;
-    }
-
-    const TSharedPtr<FJsonObject>& State = *StateObject;
+    // The current OpenBVE IPC server returns train-state fields directly
+    // on the response object, with the camera nested under "camera".
+    const TSharedPtr<FJsonObject>& State = RootObject;
 
     // ============================================================
     // Parse OpenBVE camera state
@@ -1147,31 +1137,31 @@ bool AOpenBVEIpcActor::ParseStateResponse(
     double NumberValue = 0.0;
 
     if (State->TryGetNumberField(
-        TEXT("SpeedMetersPerSecond"),
+        TEXT("speed"),
         NumberValue))
     {
         SpeedMetersPerSecond = static_cast<float>(NumberValue);
     }
 
     if (State->TryGetNumberField(
-        TEXT("TrackPositionMeters"),
+        TEXT("trackPositionMeters"),
         NumberValue))
     {
         TrackPositionMeters = static_cast<float>(NumberValue);
     }
-    State->TryGetNumberField(TEXT("TrackIndex"), TrackIndex);
+    State->TryGetNumberField(TEXT("trackIndex"), TrackIndex);
 
-    State->TryGetNumberField(TEXT("WorldX"), WorldX);
-    State->TryGetNumberField(TEXT("WorldY"), WorldY);
-    State->TryGetNumberField(TEXT("WorldZ"), WorldZ);
+    State->TryGetNumberField(TEXT("worldX"), WorldX);
+    State->TryGetNumberField(TEXT("worldY"), WorldY);
+    State->TryGetNumberField(TEXT("worldZ"), WorldZ);
 
-    State->TryGetNumberField(TEXT("DirectionX"), DirectionX);
-    State->TryGetNumberField(TEXT("DirectionY"), DirectionY);
-    State->TryGetNumberField(TEXT("DirectionZ"), DirectionZ);
+    State->TryGetNumberField(TEXT("directionX"), DirectionX);
+    State->TryGetNumberField(TEXT("directionY"), DirectionY);
+    State->TryGetNumberField(TEXT("directionZ"), DirectionZ);
     
-    State->TryGetNumberField(TEXT("UpX"), UpX);
-    State->TryGetNumberField(TEXT("UpY"), UpY);
-    State->TryGetNumberField(TEXT("UpZ"), UpZ);
+    State->TryGetNumberField(TEXT("upX"), UpX);
+    State->TryGetNumberField(TEXT("upY"), UpY);
+    State->TryGetNumberField(TEXT("upZ"), UpZ);
 
     UE_LOG(LogTemp, Log,
         TEXT("[OpenBVE IPC] World Position: X=%.3f Y=%.3f Z=%.3f | Track=%d"),
@@ -1182,21 +1172,21 @@ bool AOpenBVEIpcActor::ParseStateResponse(
         DirectionX, DirectionY, DirectionZ);
 
     if (State->TryGetNumberField(
-        TEXT("PowerNotch"),
+        TEXT("powerNotch"),
         NumberValue))
     {
         PowerNotch = static_cast<int32>(NumberValue);
     }
 
     if (State->TryGetNumberField(
-        TEXT("BrakeNotch"),
+        TEXT("brakeNotch"),
         NumberValue))
     {
         BrakeNotch = static_cast<int32>(NumberValue);
     }
 
     if (State->TryGetNumberField(
-        TEXT("Reverser"),
+        TEXT("reverserPosition"),
         NumberValue))
     {
         Reverser = static_cast<int32>(NumberValue);
@@ -1221,7 +1211,7 @@ bool AOpenBVEIpcActor::ParseStateResponse(
 
     const TArray<TSharedPtr<FJsonValue>>* CarArray = nullptr;
 
-    if (State->TryGetArrayField(TEXT("Cars"), CarArray) && CarArray)
+    if (State->TryGetArrayField(TEXT("cars"), CarArray) && CarArray)
     {
         for (const TSharedPtr<FJsonValue>& CarValue : *CarArray)
         {
@@ -1245,17 +1235,17 @@ bool AOpenBVEIpcActor::ParseStateResponse(
 
             CarObject->TryGetNumberField(TEXT("TrackPosition"), CarState.TrackPosition);
 
-            CarObject->TryGetNumberField(TEXT("WorldX"), CarState.WorldX);
-            CarObject->TryGetNumberField(TEXT("WorldY"), CarState.WorldY);
-            CarObject->TryGetNumberField(TEXT("WorldZ"), CarState.WorldZ);
+            CarObject->TryGetNumberField(TEXT("worldX"), CarState.WorldX);
+            CarObject->TryGetNumberField(TEXT("worldY"), CarState.WorldY);
+            CarObject->TryGetNumberField(TEXT("worldZ"), CarState.WorldZ);
 
-            CarObject->TryGetNumberField(TEXT("DirectionX"), CarState.DirectionX);
-            CarObject->TryGetNumberField(TEXT("DirectionY"), CarState.DirectionY);
-            CarObject->TryGetNumberField(TEXT("DirectionZ"), CarState.DirectionZ);
+            CarObject->TryGetNumberField(TEXT("directionX"), CarState.DirectionX);
+            CarObject->TryGetNumberField(TEXT("directionY"), CarState.DirectionY);
+            CarObject->TryGetNumberField(TEXT("directionZ"), CarState.DirectionZ);
 
-            CarObject->TryGetNumberField(TEXT("UpX"), CarState.UpX);
-            CarObject->TryGetNumberField(TEXT("UpY"), CarState.UpY);
-            CarObject->TryGetNumberField(TEXT("UpZ"), CarState.UpZ);
+            CarObject->TryGetNumberField(TEXT("upX"), CarState.UpX);
+            CarObject->TryGetNumberField(TEXT("upY"), CarState.UpY);
+            CarObject->TryGetNumberField(TEXT("upZ"), CarState.UpZ);
 
             CarObject->TryGetNumberField(TEXT("SideX"), CarState.SideX);
             CarObject->TryGetNumberField(TEXT("SideY"), CarState.SideY);
