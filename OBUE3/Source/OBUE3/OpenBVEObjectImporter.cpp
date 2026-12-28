@@ -340,7 +340,11 @@ namespace
                     FVector(0.0, -1.0, 0.0))) > 0.98;
         }
 
-        // This is a pure rotation matrix, so transpose is its inverse.
+        // The combined matrix is X * Y * Z. Use its inverse only to
+        // recover the fixed orientation from the full model matrix.
+        // The interior correction reverses the X-function rotation only;
+        // applying the combined inverse a second time would also reverse
+        // the constant Y/Z rotations and produce the wrong needle basis.
         const FMatrix InverseAnimated = ConvertedAnimated.GetTransposed();
 
         const FMatrix ConvertedFull =
@@ -352,8 +356,10 @@ namespace
             InverseAnimated * ConvertedFull;
         OutConvertedFixedMatrix = ConvertedFixed;
 
+        const FMatrix InverseAnimatedX =
+            ConvertedAnimatedX.GetTransposed();
         OutConvertedMatrix =
-            InverseAnimated * ConvertedFixed;
+            InverseAnimatedX * ConvertedFixed;
         return true;
     }
 
