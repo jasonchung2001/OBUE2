@@ -1743,7 +1743,6 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         {
             const int32 MeshId = static_cast<int32>(MeshIdNumber);
 
-            CachedMeshDefinitions.Add(MeshId, Mesh);
             MeshesById.Add(MeshId, Mesh);
         }
     }
