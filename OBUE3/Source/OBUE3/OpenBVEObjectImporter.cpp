@@ -2059,22 +2059,21 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         SourceMatrix *
                         AxisConversion;
 
-                    // Cab/interior objects (including panel needles) must
-                    // preserve the complete converted rotation. Decomposing the
-                    // composed OpenBVE matrix into Euler angles and flipping pitch
-                    // changes the result when multiple local rotations are present.
-                    const FQuat ObjectRotation =
-                        FTransform(ConvertedMatrix).GetRotation();
-
                     if (bTrainSnapshot && bIsInterior)
                     {
+                        // Interior panel elements also require the pitch-direction
+                        // correction used by the original OpenBVE-to-Unreal mapping.
+                        // Apply it only to cab objects; scenery and exterior objects
+                        // retain their existing conversion path.
+                        FRotator ObjectRotator =
+                            FTransform(ConvertedMatrix).Rotator();
+                        ObjectRotator.Pitch *= -1.0;
+
                         Component->SetWorldRotation(
-                            GetActorQuat() * ObjectRotation);
+                            GetActorQuat() * ObjectRotator.Quaternion());
                     }
                     else
                     {
-                        // Preserve the established conversion for scenery and
-                        // exterior train objects until they are validated separately.
                         FRotator ObjectRotator =
                             FTransform(ConvertedMatrix).Rotator();
                         ObjectRotator.Pitch *= -1.0;
@@ -3092,26 +3091,26 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                 SourceMatrix *
                 AxisConversion;
 
-            // Preserve the full matrix rotation for cab/interior objects.
-            // This avoids Euler-angle decomposition changing the combined
-            // RotateX/RotateY/RotateZ orientation of animated panel elements.
             if (bTrainSnapshot && bIsInterior)
             {
-                const FQuat ObjectRotation =
-                    FTransform(ConvertedMatrix).GetRotation();
+                // Restore the pitch-direction correction for cab needles. The
+                // previous quaternion-only path omitted this correction, which
+                // caused the needle to appear horizontally reversed.
+                FRotator ObjectRotator =
+                    FTransform(ConvertedMatrix).Rotator();
+                ObjectRotator.Pitch *= -1.0;
 
                 ProcMesh->SetWorldRotation(
-                    GetActorQuat() * ObjectRotation);
+                    GetActorQuat() * ObjectRotator.Quaternion());
 
                 UE_LOG(
                     LogTemp,
                     Display,
-                    TEXT("[OpenBVE Interior Rotation] Instance=%d | Quaternion=(%.4f, %.4f, %.4f, %.4f)"),
+                    TEXT("[OpenBVE Interior Rotation] Instance=%d | CorrectedRotator=(P=%.2f,Y=%.2f,R=%.2f)"),
                     static_cast<int32>(InstanceIdNumber),
-                    ObjectRotation.X,
-                    ObjectRotation.Y,
-                    ObjectRotation.Z,
-                    ObjectRotation.W);
+                    ObjectRotator.Pitch,
+                    ObjectRotator.Yaw,
+                    ObjectRotator.Roll);
             }
             else
             {
