@@ -2424,8 +2424,10 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                     // train-relative coordinate space used by the cab mesh. Do not
                     // add IpcActor->WorldX/Y/Z: doing so applies the train's world
                     // translation a second time (approximately 9 m in the current test).
-                    // SetWorldLocation also refreshes the relative location of an
-                    // already camera-attached component.
+                    // Once attached to the camera, preserve the cab component's
+                    // relative location. Reapplying snapshot world positions here
+                    // would reset that relative offset at the snapshot update rate,
+                    // making the cab appear to lag behind the camera as the train moves.
                     const bool bInteriorAttachedToCamera =
                         bTrainSnapshot &&
                         bIsInterior &&
@@ -2433,20 +2435,11 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         Component->GetAttachParent() ==
                             InteriorCameraActor->GetRootComponent();
 
-                    if (bHasPosition)
+                    if (bHasPosition && !bInteriorAttachedToCamera)
                     {
-                        if (bTrainSnapshot && bIsInterior)
-                        {
-                            Component->SetWorldLocation(
-                                GetActorTransform().TransformPosition(
-                                    ConvertOpenBVEPosition(OpenBVEPosition)));
-                        }
-                        else if (!bInteriorAttachedToCamera)
-                        {
-                            Component->SetWorldLocation(
-                                GetActorTransform().TransformPosition(
-                                    ConvertOpenBVEPosition(OpenBVEPosition)));
-                        }
+                        Component->SetWorldLocation(
+                            GetActorTransform().TransformPosition(
+                                ConvertOpenBVEPosition(OpenBVEPosition)));
                     }
 
                     // Update the existing component's rotation.
