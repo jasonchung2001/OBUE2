@@ -490,6 +490,22 @@ namespace OpenBve
 {
 	get; set;
 }
+ [DataMember(Name = "animatedRotationXMatrix")] public double[] AnimatedRotationXMatrix
+{
+	get; set;
+}
+ [DataMember(Name = "animatedRotationYMatrix")] public double[] AnimatedRotationYMatrix
+{
+	get; set;
+}
+ [DataMember(Name = "animatedRotationZMatrix")] public double[] AnimatedRotationZMatrix
+{
+	get; set;
+}
+ [DataMember(Name = "animatedRotationXDirection")] public double[] AnimatedRotationXDirection
+{
+	get; set;
+}
  [DataMember(Name = "startingDistance")] public double StartingDistance
 {
 	get; set;
@@ -2052,6 +2068,10 @@ Normal = new[] { faceVertex.Normal.X, faceVertex.Normal.Y, faceVertex.Normal.Z }
 
 var matrix = state.ModelMatrix;
 				var animatedRotation = state.AnimatedRotation;
+				var animatedRotationX = state.AnimatedRotationX;
+				var animatedRotationY = state.AnimatedRotationY;
+				var animatedRotationZ = state.AnimatedRotationZ;
+				var animatedRotationXDirection = state.AnimatedRotationXDirection;
 				
 				result.Instances.Add(new StaticObjectInstanceData
                {
@@ -2069,6 +2089,29 @@ AnimatedRotationMatrix = new[] {
                        animatedRotation.Row1.X, animatedRotation.Row1.Y, animatedRotation.Row1.Z, animatedRotation.Row1.W,
                        animatedRotation.Row2.X, animatedRotation.Row2.Y, animatedRotation.Row2.Z, animatedRotation.Row2.W,
                        animatedRotation.Row3.X, animatedRotation.Row3.Y, animatedRotation.Row3.Z, animatedRotation.Row3.W
+                   },
+AnimatedRotationXMatrix = new[] {
+                       animatedRotationX.Row0.X, animatedRotationX.Row0.Y, animatedRotationX.Row0.Z, animatedRotationX.Row0.W,
+                       animatedRotationX.Row1.X, animatedRotationX.Row1.Y, animatedRotationX.Row1.Z, animatedRotationX.Row1.W,
+                       animatedRotationX.Row2.X, animatedRotationX.Row2.Y, animatedRotationX.Row2.Z, animatedRotationX.Row2.W,
+                       animatedRotationX.Row3.X, animatedRotationX.Row3.Y, animatedRotationX.Row3.Z, animatedRotationX.Row3.W
+                   },
+AnimatedRotationYMatrix = new[] {
+                       animatedRotationY.Row0.X, animatedRotationY.Row0.Y, animatedRotationY.Row0.Z, animatedRotationY.Row0.W,
+                       animatedRotationY.Row1.X, animatedRotationY.Row1.Y, animatedRotationY.Row1.Z, animatedRotationY.Row1.W,
+                       animatedRotationY.Row2.X, animatedRotationY.Row2.Y, animatedRotationY.Row2.Z, animatedRotationY.Row2.W,
+                       animatedRotationY.Row3.X, animatedRotationY.Row3.Y, animatedRotationY.Row3.Z, animatedRotationY.Row3.W
+                   },
+AnimatedRotationZMatrix = new[] {
+                       animatedRotationZ.Row0.X, animatedRotationZ.Row0.Y, animatedRotationZ.Row0.Z, animatedRotationZ.Row0.W,
+                       animatedRotationZ.Row1.X, animatedRotationZ.Row1.Y, animatedRotationZ.Row1.Z, animatedRotationZ.Row1.W,
+                       animatedRotationZ.Row2.X, animatedRotationZ.Row2.Y, animatedRotationZ.Row2.Z, animatedRotationZ.Row2.W,
+                       animatedRotationZ.Row3.X, animatedRotationZ.Row3.Y, animatedRotationZ.Row3.Z, animatedRotationZ.Row3.W
+                   },
+AnimatedRotationXDirection = new[] {
+                       animatedRotationXDirection.X,
+                       animatedRotationXDirection.Y,
+                       animatedRotationXDirection.Z
                    },
 StartingDistance = state.StartingDistance,
 EndingDistance = state.EndingDistance,
