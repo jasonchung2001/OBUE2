@@ -2420,10 +2420,12 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         bHasPosition = true;
                     }
 
-                    // Interior components remain attached to the camera, but their
-                    // camera-relative placement must be refreshed from each train
-                    // snapshot. SetWorldLocation updates the attached component's
-                    // relative location while preserving the camera as its parent.
+                    // Interior instance positions are already expressed in the
+                    // train-relative coordinate space used by the cab mesh. Do not
+                    // add IpcActor->WorldX/Y/Z: doing so applies the train's world
+                    // translation a second time (approximately 9 m in the current test).
+                    // SetWorldLocation also refreshes the relative location of an
+                    // already camera-attached component.
                     const bool bInteriorAttachedToCamera =
                         bTrainSnapshot &&
                         bIsInterior &&
@@ -2433,26 +2435,11 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
                     if (bHasPosition)
                     {
-                        const bool bUseTrainOriginForInterior =
-                            bTrainSnapshot &&
-                            bIsInterior &&
-                            IsValid(IpcActor);
-
-                        if (bUseTrainOriginForInterior)
+                        if (bTrainSnapshot && bIsInterior)
                         {
-                            // The train-origin placement is also applied to components
-                            // that were attached in an earlier snapshot. Without this
-                            // update, they keep their old relative transform forever.
-                            const FVector TrainOriginOpenBVE(
-                                IpcActor->WorldX,
-                                IpcActor->WorldY,
-                                IpcActor->WorldZ);
-                            const FVector InteriorWorldOpenBVE =
-                                TrainOriginOpenBVE + OpenBVEPosition;
-
                             Component->SetWorldLocation(
                                 GetActorTransform().TransformPosition(
-                                    ConvertOpenBVEPosition(InteriorWorldOpenBVE)));
+                                    ConvertOpenBVEPosition(OpenBVEPosition)));
                         }
                         else if (!bInteriorAttachedToCamera)
                         {
@@ -3547,32 +3534,12 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         }
         
 
-        const bool bUseTrainOriginForInterior =
-            bTrainSnapshot &&
-            bIsInterior &&
-            IsValid(IpcActor);
-
-        if (bUseTrainOriginForInterior)
-        {
-            // Interior mesh positions are relative to the player-train origin
-            // in this snapshot. Add that origin before converting to Unreal.
-            const FVector TrainOriginOpenBVE(
-                IpcActor->WorldX,
-                IpcActor->WorldY,
-                IpcActor->WorldZ);
-            const FVector InteriorWorldOpenBVE =
-                TrainOriginOpenBVE + OpenBVEPosition;
-
-            ProcMesh->SetWorldLocation(
-                GetActorTransform().TransformPosition(
-                    ConvertOpenBVEPosition(InteriorWorldOpenBVE)));
-        }
-        else
-        {
-            ProcMesh->SetWorldLocation(
-                GetActorTransform().TransformPosition(
-                    ConvertOpenBVEPosition(OpenBVEPosition)));
-        }
+        // Use the snapshot's interior position directly. It is already in the
+        // train-relative coordinate space; adding the train's world origin here
+        // would introduce a second longitudinal translation.
+        ProcMesh->SetWorldLocation(
+            GetActorTransform().TransformPosition(
+                ConvertOpenBVEPosition(OpenBVEPosition)));
 
         // Read the OpenBVE model matrix.
         //TArray<double> ModelMatrixValues;
