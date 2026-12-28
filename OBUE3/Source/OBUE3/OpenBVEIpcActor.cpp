@@ -1080,10 +1080,17 @@ bool AOpenBVEIpcActor::ParseStateResponse(
     {
         if (bLogStateResponseDiagnostic)
         {
+            FString ResponseMessage;
+            RootObject->TryGetStringField(TEXT("message"), ResponseMessage);
+
             UE_LOG(
                 LogTemp,
                 Warning,
-                TEXT("[OpenBVE State IPC Diagnostic] Rejected response header | Expected type=trainState/status=ok"));
+                TEXT("[OpenBVE State IPC Diagnostic] Rejected response header | Type=%s | Status=%s | Message=%s | Raw=%s"),
+                *ResponseType,
+                *ResponseStatus,
+                *ResponseMessage,
+                *ResponseText.Left(600));
         }
         return false;
     }
