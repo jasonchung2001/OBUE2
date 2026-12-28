@@ -139,6 +139,32 @@ namespace OpenBVESimulationHost.Simulation
             }
         }
 
+        public StaticObjectSnapshot ReadDynamicObjectSnapshot()
+        {
+            Console.WriteLine("[DYNAMIC SNAPSHOT DEBUG] Method called.");
+
+            lock (sync)
+            {
+                EnsureConnected();
+
+                StaticObjectSnapshot snapshot =
+                    client.GetDynamicObjectSnapshot();
+
+                Console.WriteLine(
+                    "[DYNAMIC SNAPSHOT DEBUG] Snapshot received. " +
+                    "Status: " +
+                    (snapshot == null ? "NULL" : snapshot.Status) +
+                    " | Meshes: " +
+                    (snapshot == null || snapshot.MeshDefinitions == null
+                        ? "NULL" : snapshot.MeshDefinitions.Count.ToString()) +
+                    " | Instances: " +
+                    (snapshot == null || snapshot.Instances == null
+                        ? "NULL" : snapshot.Instances.Count.ToString()));
+
+                return snapshot;
+            }
+        }
+
         public TextureData ReadTexture(
     string textureId,
     bool includePixels = false)
