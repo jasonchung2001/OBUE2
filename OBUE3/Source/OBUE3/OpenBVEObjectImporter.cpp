@@ -159,9 +159,11 @@ namespace
         const FMatrix& SourceMatrix,
         const FMatrix& AxisConversion,
         FMatrix& OutConvertedMatrix,
+        bool& bOutRotatesAroundOpenBveX,
         FString& OutFailureReason)
     {
         OutFailureReason.Reset();
+        bOutRotatesAroundOpenBveX = false;
 
         const TArray<TSharedPtr<FJsonValue>>* AnimatedValues = nullptr;
         if (!Instance.IsValid() ||
@@ -231,11 +233,30 @@ namespace
             return false;
         }
 
+        // Determine the animation axis after converting it into Unreal
+        // coordinates. OpenBVE X maps to Unreal -Y in this basis conversion.
+        // The 180-degree basis corrections are intended only for X-axis
+        // animated needles, not for Y/Z animated cab parts.
+        const FMatrix ConvertedAnimated =
+            AxisConversion.GetTransposed() *
+            AnimatedSource *
+            AxisConversion;
+        const FQuat AnimatedRotation =
+            FTransform(ConvertedAnimated).GetRotation();
+        FVector AnimatedAxis = FVector::ZeroVector;
+        double AnimatedAngle = 0.0;
+        AnimatedRotation.ToAxisAndAngle(AnimatedAxis, AnimatedAngle);
+        if (!AnimatedAxis.IsNearlyZero())
+        {
+            AnimatedAxis.Normalize();
+            bOutRotatesAroundOpenBveX =
+                FMath::Abs(FVector::DotProduct(
+                    AnimatedAxis,
+                    FVector(0.0, -1.0, 0.0))) > 0.98;
+        }
+
         // This is a pure rotation matrix, so transpose is its inverse.
-        const FMatrix InverseAnimated =
-            (AxisConversion.GetTransposed() *
-                AnimatedSource *
-                AxisConversion).GetTransposed();
+        const FMatrix InverseAnimated = ConvertedAnimated.GetTransposed();
 
         const FMatrix ConvertedFull =
             AxisConversion.GetTransposed() *
@@ -2182,18 +2203,28 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         SourceMatrix *
                         AxisConversion;
 
+                    bool bHasReversedInteriorRotation = false;
                     bool bApplyInteriorAnimatedAxisCorrection = false;
                     if (bTrainSnapshot && bIsInterior)
                     {
                         FMatrix ReversedInteriorMatrix;
+                        bool bRotatesAroundOpenBveX = false;
                         FString InteriorRotationFailureReason;
-                        bApplyInteriorAnimatedAxisCorrection =
+                        bHasReversedInteriorRotation =
                             TryBuildReversedInteriorRotation(
                                 Instance,
                                 SourceMatrix,
                                 AxisConversion,
                                 ReversedInteriorMatrix,
+                                bRotatesAroundOpenBveX,
                                 InteriorRotationFailureReason);
+
+                        if (bHasReversedInteriorRotation)
+                        {
+                            ConvertedMatrix = ReversedInteriorMatrix;
+                            bApplyInteriorAnimatedAxisCorrection =
+                                bRotatesAroundOpenBveX;
+                        }
 
                         const TArray<TSharedPtr<FJsonValue>>* AnimatedMatrixValues = nullptr;
                         const bool bAnimatedMatrixFieldPresent =
@@ -2209,9 +2240,6 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
                         if (bApplyInteriorAnimatedAxisCorrection)
                         {
-                            FQuat ObjectRotation =
-                                FTransform(ConvertedMatrix).GetRotation();
-                            ConvertedMatrix = ReversedInteriorMatrix;
                             RotateUnrealZ180(ConvertedMatrix);
                             RotateUnrealX180(ConvertedMatrix);
                             const FQuat LocalAxisCorrection(
@@ -3260,6 +3288,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             if (bTrainSnapshot && bIsInterior)
             {
                 FMatrix ReversedInteriorMatrix;
+                bool bRotatesAroundOpenBveX = false;
                 FString InteriorRotationFailureReason;
                 const bool bHasAnimatedRotation =
                     TryBuildReversedInteriorRotation(
@@ -3267,6 +3296,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         SourceMatrix,
                         AxisConversion,
                         ReversedInteriorMatrix,
+                        bRotatesAroundOpenBveX,
                         InteriorRotationFailureReason);
 
                 FMatrix InteriorRotationMatrix =
@@ -3274,7 +3304,9 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                     ? ReversedInteriorMatrix
                     : ConvertedMatrix;
 
-                if (bHasAnimatedRotation)
+                const bool bApplyInteriorAnimatedAxisCorrection =
+                    bHasAnimatedRotation && bRotatesAroundOpenBveX;
+                if (bApplyInteriorAnimatedAxisCorrection)
                 {
                     RotateUnrealZ180(InteriorRotationMatrix);
                     RotateUnrealX180(InteriorRotationMatrix);
@@ -3289,7 +3321,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                     bTrainSnapshot ? 1 : 0,
                     bIsInterior ? 1 : 0,
                     bHasAnimatedRotation ? 1 : 0,
-                    (bTrainSnapshot && bIsInterior && bHasAnimatedRotation) ? 1 : 0,
+                    (bTrainSnapshot && bIsInterior && bApplyInteriorAnimatedAxisCorrection) ? 1 : 0,
                     bHasAnimatedRotation ? TEXT("none") : *InteriorRotationFailureReason);
 
                 FQuat ObjectRotation =
@@ -3305,7 +3337,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                     TEXT("[OpenBVE Interior Rotation] Instance=%d | AnimatedMatrix=%s | BasisCorrection=%s | Rotator=(P=%.2f,Y=%.2f,R=%.2f)"),
                     static_cast<int32>(InstanceIdNumber),
                     bHasAnimatedRotation ? TEXT("used") : TEXT("missing"),
-                    bHasAnimatedRotation ? TEXT("180-degree rotations around Unreal Z then Unreal X") : TEXT("none"),
+                    bApplyInteriorAnimatedAxisCorrection ? TEXT("180-degree rotations around Unreal Z then Unreal X (OpenBVE X-axis animation)") : TEXT("none"),
                     DebugRotator.Pitch,
                     DebugRotator.Yaw,
                     DebugRotator.Roll);
