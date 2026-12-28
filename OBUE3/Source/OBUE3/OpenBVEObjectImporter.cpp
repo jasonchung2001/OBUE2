@@ -127,6 +127,18 @@ namespace
         return true;
     }
 
+    // Negate the Unreal-space Y and Z basis vectors component-by-component.
+    // Keep the X basis and translation unchanged. This is deliberately a direct
+    // matrix-value correction, not an additional quaternion rotation.
+    static void NegateUnrealYZBasis(FMatrix& Matrix)
+    {
+        for (int32 Column = 0; Column < 3; ++Column)
+        {
+            Matrix.M[1][Column] *= -1.0;
+            Matrix.M[2][Column] *= -1.0;
+        }
+    }
+
     // Reverses only the function-driven rotation of an interior animated object.
     // OpenBVE composes its animated rotation before the fixed object orientation:
     // Full = Animated * Fixed. Recover Fixed, then compose Inverse(Animated) * Fixed.
@@ -2121,23 +2133,14 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         if (bApplyInteriorAnimatedAxisCorrection)
                         {
                             ConvertedMatrix = ReversedInteriorMatrix;
+                            NegateUnrealYZBasis(ConvertedMatrix);
                         }
                     }
 
                     FQuat ObjectRotation =
                         FTransform(ConvertedMatrix).GetRotation();
 
-                    if (bApplyInteriorAnimatedAxisCorrection)
-                    {
-                        // The cab needle's local Unreal Y and Z axes need to be
-                        // reversed together. This is a 180-degree local rotation
-                        // around Unreal X, preserving a right-handed basis.
-                        const FQuat LocalAxisCorrection(
-                            FVector::ForwardVector,
-                            PI);
-                        ObjectRotation = ObjectRotation * LocalAxisCorrection;
-                    }
-                    else if (!(bTrainSnapshot && bIsInterior))
+                    if (!(bTrainSnapshot && bIsInterior))
                     {
                         FRotator ObjectRotator = ObjectRotation.Rotator();
                         ObjectRotator.Pitch *= -1.0;
@@ -3166,23 +3169,18 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         AxisConversion,
                         ReversedInteriorMatrix);
 
-                const FMatrix& InteriorRotationMatrix =
+                FMatrix InteriorRotationMatrix =
                     bHasAnimatedRotation
                     ? ReversedInteriorMatrix
                     : ConvertedMatrix;
 
-                FQuat ObjectRotation =
-                    FTransform(InteriorRotationMatrix).GetRotation();
-
                 if (bHasAnimatedRotation)
                 {
-                    // Reverse the local Unreal Y and Z axes together. This is
-                    // equivalent to a 180-degree local rotation around X.
-                    const FQuat LocalAxisCorrection(
-                        FVector::ForwardVector,
-                        PI);
-                    ObjectRotation = ObjectRotation * LocalAxisCorrection;
+                    NegateUnrealYZBasis(InteriorRotationMatrix);
                 }
+
+                FQuat ObjectRotation =
+                    FTransform(InteriorRotationMatrix).GetRotation();
 
                 ProcMesh->SetWorldRotation(
                     GetActorQuat() * ObjectRotation);
@@ -3191,10 +3189,10 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                 UE_LOG(
                     LogTemp,
                     Display,
-                    TEXT("[OpenBVE Interior Rotation] Instance=%d | AnimatedMatrix=%s | LocalAxisCorrection=%s | Rotator=(P=%.2f,Y=%.2f,R=%.2f)"),
+                    TEXT("[OpenBVE Interior Rotation] Instance=%d | AnimatedMatrix=%s | BasisCorrection=%s | Rotator=(P=%.2f,Y=%.2f,R=%.2f)"),
                     static_cast<int32>(InstanceIdNumber),
                     bHasAnimatedRotation ? TEXT("used") : TEXT("missing"),
-                    bHasAnimatedRotation ? TEXT("180deg around local X") : TEXT("none"),
+                    bHasAnimatedRotation ? TEXT("Negate Unreal Y/Z basis rows") : TEXT("none"),
                     DebugRotator.Pitch,
                     DebugRotator.Yaw,
                     DebugRotator.Roll);
