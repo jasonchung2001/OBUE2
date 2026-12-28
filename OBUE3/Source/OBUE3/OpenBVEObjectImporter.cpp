@@ -760,9 +760,12 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
                     continue;
                 }
 
-                FVector LocalBoundsMin = FVector::ZeroVector;
-                FVector LocalBoundsMax = FVector::ZeroVector;
-                InteriorComponent->GetLocalBounds(LocalBoundsMin, LocalBoundsMax);
+                const FBoxSphereBounds LocalBounds =
+                    InteriorComponent->GetLocalBounds();
+                const FVector LocalBoundsMin =
+                    LocalBounds.Origin - LocalBounds.BoxExtent;
+                const FVector LocalBoundsMax =
+                    LocalBounds.Origin + LocalBounds.BoxExtent;
 
                 UE_LOG(
                     LogTemp,
