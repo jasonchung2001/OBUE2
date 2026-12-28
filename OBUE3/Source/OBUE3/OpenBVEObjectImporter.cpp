@@ -2,6 +2,8 @@
 
 #include "OpenBVEIpcActor.h"
 #include "OpenBVECameraActor.h"
+#include "OpenBVETrainActor.h"
+#include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "ProceduralMeshComponent.h"
 #include "Materials/Material.h"
@@ -558,6 +560,23 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
 {
     const double ImporterTickStartSeconds = FPlatformTime::Seconds();
     Super::Tick(DeltaTime);
+
+    // Resolve the train actor that consumes this IPC stream. Interior geometry
+    // is parented to its root so it inherits train translation and rotation.
+    if (!IsValid(TrainActor) && GetWorld() && IsValid(IpcActor))
+    {
+        for (TActorIterator<AOpenBVETrainActor> It(GetWorld()); It; ++It)
+        {
+            if (It->IpcActor == IpcActor)
+            {
+                TrainActor = *It;
+                UE_LOG(LogTemp, Display,
+                    TEXT("[OpenBVE Interior] Bound cab geometry to train actor %s."),
+                    *GetNameSafe(TrainActor));
+                break;
+            }
+        }
+    }
 
     // Resolve the active camera from the player's view target. Retry until the
     // camera actor has activated itself as the view target.
@@ -2392,10 +2411,26 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         bHasPosition = true;
                     }
 
-                    // Interior positions are train-relative. Apply each incoming
-                    // snapshot as a world-space transform, without adding the train
-                    // origin a second time. Camera movement must not move cab geometry.
-                    if (bHasPosition)
+                    // Cab geometry is parented to the train actor. Interpret the
+                    // exported position in train-local space, then let the parent
+                    // carry it with the train independently of the camera.
+                    if (bTrainSnapshot && bIsInterior && IsValid(TrainActor) &&
+                        IsValid(TrainActor->GetRootComponent()))
+                    {
+                        if (Component->GetAttachParent() != TrainActor->GetRootComponent())
+                        {
+                            Component->AttachToComponent(
+                                TrainActor->GetRootComponent(),
+                                FAttachmentTransformRules::KeepWorldTransform);
+                        }
+                        if (bHasPosition)
+                        {
+                            Component->SetWorldLocation(
+                                TrainActor->GetActorTransform().TransformPosition(
+                                    ConvertOpenBVEPosition(OpenBVEPosition)));
+                        }
+                    }
+                    else if (bHasPosition)
                     {
                         Component->SetWorldLocation(
                             GetActorTransform().TransformPosition(
@@ -2496,8 +2531,8 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         ObjectRotation = ObjectRotator.Quaternion();
                     }
 
-                    // Keep cab rotations in world space; do not express them
-                    // relative to the camera.
+                    // Preserve the snapshot's world orientation. When attached to
+                    // the train, Unreal stores the equivalent train-local rotation.
                     Component->SetWorldRotation(
                         GetActorQuat() * ObjectRotation);
                 }
@@ -3474,12 +3509,27 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         }
         
 
-        // Use the snapshot's interior position directly. It is already in the
-        // train-relative coordinate space; adding the train's world origin here
-        // would introduce a second longitudinal translation.
-        ProcMesh->SetWorldLocation(
-            GetActorTransform().TransformPosition(
-                ConvertOpenBVEPosition(OpenBVEPosition)));
+        // Interior geometry uses train-local coordinates. Attach it to the train
+        // before applying the corresponding world position so it follows the
+        // train continuously between IPC snapshots.
+        const bool bAttachInteriorToTrain =
+            bTrainSnapshot && bIsInterior && IsValid(TrainActor) &&
+            IsValid(TrainActor->GetRootComponent());
+        if (bAttachInteriorToTrain)
+        {
+            ProcMesh->AttachToComponent(
+                TrainActor->GetRootComponent(),
+                FAttachmentTransformRules::KeepWorldTransform);
+            ProcMesh->SetWorldLocation(
+                TrainActor->GetActorTransform().TransformPosition(
+                    ConvertOpenBVEPosition(OpenBVEPosition)));
+        }
+        else
+        {
+            ProcMesh->SetWorldLocation(
+                GetActorTransform().TransformPosition(
+                    ConvertOpenBVEPosition(OpenBVEPosition)));
+        }
 
         // Read the OpenBVE model matrix.
         //TArray<double> ModelMatrixValues;
