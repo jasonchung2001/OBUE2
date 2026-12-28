@@ -2410,9 +2410,40 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
                     if (bHasPosition && !bInteriorAttachedToCamera)
                     {
-                        Component->SetWorldLocation(
-                            GetActorTransform().TransformPosition(
-                                ConvertOpenBVEPosition(OpenBVEPosition)));
+                        const bool bUseInitialCameraReference =
+                            bTrainSnapshot &&
+                            bIsInterior &&
+                            IsValid(InteriorCameraActor) &&
+                            IsValid(InteriorCameraActor->GetRootComponent()) &&
+                            IpcActor->CameraStateValid &&
+                            IpcActor->CameraState.bInteriorModeValid &&
+                            IpcActor->CameraState.bIsInterior;
+
+                        if (bUseInitialCameraReference)
+                        {
+                            const FVector CameraOpenBVE(
+                                IpcActor->CameraState.X,
+                                IpcActor->CameraState.Y,
+                                IpcActor->CameraState.Z);
+                            const FVector CameraRelativeOpenBVE =
+                                OpenBVEPosition - CameraOpenBVE;
+                            const FVector CameraRelativeUnreal(
+                                CameraRelativeOpenBVE.Z,
+                                CameraRelativeOpenBVE.X,
+                                CameraRelativeOpenBVE.Y);
+                            const FTransform CameraTransform =
+                                InteriorCameraActor->GetRootComponent()->GetComponentTransform();
+
+                            Component->SetWorldLocation(
+                                CameraTransform.TransformPosition(
+                                    CameraRelativeUnreal * OpenBVEUnitsToCentimeters));
+                        }
+                        else
+                        {
+                            Component->SetWorldLocation(
+                                GetActorTransform().TransformPosition(
+                                    ConvertOpenBVEPosition(OpenBVEPosition)));
+                        }
                     }
 
                     // Update the existing component's rotation.
@@ -3500,9 +3531,41 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         }
         
 
-        ProcMesh->SetWorldLocation(
-            GetActorTransform().TransformPosition(
-                ConvertOpenBVEPosition(OpenBVEPosition)));
+        const bool bUseInitialCameraReference =
+            bTrainSnapshot &&
+            bIsInterior &&
+            IsValid(InteriorCameraActor) &&
+            IsValid(InteriorCameraActor->GetRootComponent()) &&
+            IsValid(IpcActor) &&
+            IpcActor->CameraStateValid &&
+            IpcActor->CameraState.bInteriorModeValid &&
+            IpcActor->CameraState.bIsInterior;
+
+        if (bUseInitialCameraReference)
+        {
+            const FVector CameraOpenBVE(
+                IpcActor->CameraState.X,
+                IpcActor->CameraState.Y,
+                IpcActor->CameraState.Z);
+            const FVector CameraRelativeOpenBVE =
+                OpenBVEPosition - CameraOpenBVE;
+            const FVector CameraRelativeUnreal(
+                CameraRelativeOpenBVE.Z,
+                CameraRelativeOpenBVE.X,
+                CameraRelativeOpenBVE.Y);
+            const FTransform CameraTransform =
+                InteriorCameraActor->GetRootComponent()->GetComponentTransform();
+
+            ProcMesh->SetWorldLocation(
+                CameraTransform.TransformPosition(
+                    CameraRelativeUnreal * OpenBVEUnitsToCentimeters));
+        }
+        else
+        {
+            ProcMesh->SetWorldLocation(
+                GetActorTransform().TransformPosition(
+                    ConvertOpenBVEPosition(OpenBVEPosition)));
+        }
 
         // Read the OpenBVE model matrix.
         //TArray<double> ModelMatrixValues;
