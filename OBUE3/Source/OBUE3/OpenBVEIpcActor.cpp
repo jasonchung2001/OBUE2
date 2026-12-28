@@ -112,7 +112,34 @@ public:
                     break;
                 }
 
-                constexpr int32 MaxTextureRequestsPerCycle = 8;
+                // State polling has priority over bulk transfers. The IPC pipe is
+                // synchronous, so a texture or snapshot request can still delay the
+                // next sample while it is in flight; do not let a queued texture batch
+                // prevent the newest available train state from being requested.
+                double StateRequestMs = 0.0;
+                if (bInitialSnapshotLoadingComplete.load(std::memory_order_acquire))
+                {
+                    const double StateRequestStartSeconds = FPlatformTime::Seconds();
+                    FString StateResponse;
+                    if (!SendRequest("{\\"type\\":\\"getState\\"}\\n", StateResponse, 15.0))
+                    {
+                        if (!bStopRequested)
+                        {
+                            UE_LOG(LogTemp, Error,
+                                TEXT("[OpenBVE IPC] State request failed; reconnecting."));
+                            bReconnectRequested = true;
+                        }
+                        break;
+                    }
+
+                    ResponseQueue.Enqueue(MoveTemp(StateResponse));
+                    StateRequestMs =
+                        (FPlatformTime::Seconds() - StateRequestStartSeconds) * 1000.0;
+                }
+
+                // Service at most one texture request between state samples.
+                // This bounds queue-induced delay without changing texture retry handling.
+                constexpr int32 MaxTextureRequestsPerCycle = 1;
                 int32 TextureRequestsThisCycle = 0;
                 int64 TextureResponseCharactersThisCycle = 0;
                 const double TextureBatchStartSeconds = FPlatformTime::Seconds();
@@ -234,31 +261,6 @@ public:
                     DynamicObjectSnapshotQueue.Enqueue(
                         MakeShared<FString, ESPMode::ThreadSafe>(MoveTemp(DynamicSnapshotResponse)));
                     bDynamicPending = true;
-                }
-
-                // State responses contain the full car-state array. Request the
-                // newest state whenever the pipe is free, while deferring state
-                // and snapshot traffic whenever texture requests are queued or active.
-                double StateRequestMs = 0.0;
-                if (bInitialSnapshotLoadingComplete.load(std::memory_order_acquire) &&
-                    !bTrainSnapshotDeferred)
-                {
-                    const double StateRequestStartSeconds = FPlatformTime::Seconds();
-                    FString StateResponse;
-                    if (!SendRequest("{\"type\":\"getState\"}\n", StateResponse, 15.0))
-                    {
-                        if (!bStopRequested)
-                        {
-                            UE_LOG(LogTemp, Error,
-                                TEXT("[OpenBVE IPC] State request failed; reconnecting."));
-                            bReconnectRequested = true;
-                        }
-                        break;
-                    }
-
-                    ResponseQueue.Enqueue(MoveTemp(StateResponse));
-                    StateRequestMs =
-                        (FPlatformTime::Seconds() - StateRequestStartSeconds) * 1000.0;
                 }
 
                 const double TelemetryTime = FPlatformTime::Seconds();
