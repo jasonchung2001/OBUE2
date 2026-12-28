@@ -34,12 +34,7 @@ public:
     virtual uint32 Run() override
     {
 #if PLATFORM_WINDOWS
-        double LastSnapshotRequestTime = 0.0;
-        double LastStaticSnapshotRefreshTime = FPlatformTime::Seconds();
-        double LastDynamicSnapshotRequestTime = 0.0;
-        double LastStateRequestTime = 0.0;
         double LastTextureTelemetryTime = FPlatformTime::Seconds();
-        constexpr double StatePollIntervalSeconds = 0.05;
         int64 TotalTextureRequestsSent = 0;
         int64 TotalTextureResponseCharacters = 0;
         // Keep the worker and its queues alive across transient pipe failures.
@@ -164,11 +159,9 @@ public:
                 const bool bTextureQueueHasPendingRequests =
                     TextureRequestsQueuedCount.load(std::memory_order_relaxed) > 0;
                 const bool bTrainSnapshotDeferred =
-                    !bInitialSnapshotLoadingComplete.load(std::memory_order_acquire) &&
-                    (TextureRequestsThisCycle > 0 || bTextureQueueHasPendingRequests);
-                const double CurrentTime = FPlatformTime::Seconds();
+                    TextureRequestsThisCycle > 0 || bTextureQueueHasPendingRequests;
 
-                if (!bTrainSnapshotDeferred && !bTrainPending && CurrentTime - LastSnapshotRequestTime >= 0.1)
+                if (!bTrainSnapshotDeferred && !bTrainPending)
                 {
                     FString TrainSnapshotResponse;
                     if (SendRequest(
@@ -184,7 +177,6 @@ public:
                         UE_LOG(LogTemp, Display,
                             TEXT("[OpenBVE IPC] Train-object snapshot received (%d characters)."),
                             TrainSnapshotCharacters);
-                        LastSnapshotRequestTime = FPlatformTime::Seconds();
                     }
                     else
                     {
@@ -202,7 +194,7 @@ public:
                 // Stable instance IDs let Unreal update existing components rather than duplicate them.
                 if (bInitialSnapshotLoadingComplete.load(std::memory_order_acquire) &&
                     !bTrainSnapshotDeferred &&
-                    !bStaticPending && CurrentTime - LastStaticSnapshotRefreshTime >= 2.0)
+                    !bStaticPending)
                 {
                     FString RefreshedStaticSnapshot;
                     if (!SendRequest("{\"type\":\"getStaticObjectSnapshot\"}\n",
@@ -219,14 +211,13 @@ public:
                     StaticObjectSnapshotQueue.Enqueue(
                         MakeShared<FString, ESPMode::ThreadSafe>(MoveTemp(RefreshedStaticSnapshot)));
                     bStaticPending = true;
-                    LastStaticSnapshotRefreshTime = FPlatformTime::Seconds();
                 }
 
                 // Poll dynamic scenery separately from the large static snapshot.
                 // Defer while texture traffic is using the single IPC pipe.
                 if (bInitialSnapshotLoadingComplete.load(std::memory_order_acquire) &&
                     !bTrainSnapshotDeferred &&
-                    !bDynamicPending && CurrentTime - LastDynamicSnapshotRequestTime >= 0.1)
+                    !bDynamicPending)
                 {
                     FString DynamicSnapshotResponse;
                     if (!SendRequest("{\"type\":\"getDynamicObjectSnapshot\"}\n",
@@ -243,17 +234,14 @@ public:
                     DynamicObjectSnapshotQueue.Enqueue(
                         MakeShared<FString, ESPMode::ThreadSafe>(MoveTemp(DynamicSnapshotResponse)));
                     bDynamicPending = true;
-                    LastDynamicSnapshotRequestTime = FPlatformTime::Seconds();
                 }
 
-                // State responses contain the full car-state array. Poll them at a
-                // bounded rate and only after snapshot work has had first access
-                // to the pipe. Do not generate redundant car-state payloads while
-                // texture traffic is keeping the snapshot pipeline busy.
+                // State responses contain the full car-state array. Request the
+                // newest state whenever the pipe is free, while deferring state
+                // and snapshot traffic whenever texture requests are queued or active.
                 double StateRequestMs = 0.0;
                 if (bInitialSnapshotLoadingComplete.load(std::memory_order_acquire) &&
-                    !bTrainSnapshotDeferred &&
-                    CurrentTime - LastStateRequestTime >= StatePollIntervalSeconds)
+                    !bTrainSnapshotDeferred)
                 {
                     const double StateRequestStartSeconds = FPlatformTime::Seconds();
                     FString StateResponse;
@@ -271,7 +259,6 @@ public:
                     ResponseQueue.Enqueue(MoveTemp(StateResponse));
                     StateRequestMs =
                         (FPlatformTime::Seconds() - StateRequestStartSeconds) * 1000.0;
-                    LastStateRequestTime = FPlatformTime::Seconds();
                 }
 
                 const double TelemetryTime = FPlatformTime::Seconds();
