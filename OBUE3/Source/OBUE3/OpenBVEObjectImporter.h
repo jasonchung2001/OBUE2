@@ -112,6 +112,11 @@ private:
     int32 PreparedTextureWaitRevision = INDEX_NONE;
     TSet<FString> PreparedRequiredTextureIds;
 
+    // Initial train-state polling stays paused until every required train
+    // texture has a valid Unreal texture resource and its pending bindings applied.
+    bool bInitialTrainSnapshotImported = false;
+    TSet<FString> InitialTrainRequiredTextureIds;
+
     int32 CachedSceneryRevision = INDEX_NONE;
     int32 CachedTrainRevision = INDEX_NONE;
 
