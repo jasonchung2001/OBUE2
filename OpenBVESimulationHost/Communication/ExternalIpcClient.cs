@@ -140,6 +140,9 @@ namespace OpenBVEMigration.Communication
 
         [DataMember(Name = "trainObjects")]
         public StaticObjectSnapshot TrainObjects { get; set; }
+
+        [DataMember(Name = "dynamicObjects")]
+        public StaticObjectSnapshot DynamicObjects { get; set; }
     }
 
     [DataContract]
@@ -443,6 +446,35 @@ namespace OpenBVEMigration.Communication
             return response.TrainObjects;
         }
 
+
+        public StaticObjectSnapshot GetDynamicObjectSnapshot()
+        {
+            IpcResponse response = SendRequest(new IpcRequest
+            {
+                Type = "getDynamicObjectSnapshot"
+            });
+
+            if (response.Status != "ok")
+            {
+                throw new InvalidOperationException(
+                    response.Message ?? "Dynamic object snapshot unavailable.");
+            }
+
+            if (response.DynamicObjects == null)
+            {
+                throw new InvalidOperationException(
+                    "OpenBVE returned an empty dynamic object snapshot.");
+            }
+
+            if (response.DynamicObjects.Status != "ok")
+            {
+                throw new InvalidOperationException(
+                    "Dynamic object snapshot status: " +
+                    (response.DynamicObjects.Status ?? "unknown"));
+            }
+
+            return response.DynamicObjects;
+        }
 
         public TextureData GetTexture(
     string textureId,
