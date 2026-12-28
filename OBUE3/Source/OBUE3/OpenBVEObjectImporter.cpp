@@ -2396,11 +2396,10 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         bHasPosition = true;
                     }
 
-                    // Once an interior component is camera-attached, its initial
-                    // camera-relative position is authoritative. OpenBVE's later
-                    // modelMatrix translation is world-space and must not be written
-                    // back as an independent component world position: doing so makes
-                    // the cab drift and its parts slide relative to one another.
+                    // Interior components remain attached to the camera, but their
+                    // camera-relative placement must be refreshed from each train
+                    // snapshot. SetWorldLocation updates the attached component's
+                    // relative location while preserving the camera as its parent.
                     const bool bInteriorAttachedToCamera =
                         bTrainSnapshot &&
                         bIsInterior &&
@@ -2408,7 +2407,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         Component->GetAttachParent() ==
                             InteriorCameraActor->GetRootComponent();
 
-                    if (bHasPosition && !bInteriorAttachedToCamera)
+                    if (bHasPosition)
                     {
                         const bool bUseTrainOriginForInterior =
                             bTrainSnapshot &&
@@ -2417,9 +2416,9 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
                         if (bUseTrainOriginForInterior)
                         {
-                            // Interior mesh positions are relative to the player-train
-                            // origin in this snapshot. Add that origin before converting
-                            // to Unreal world coordinates; camera attachment happens later.
+                            // The train-origin placement is also applied to components
+                            // that were attached in an earlier snapshot. Without this
+                            // update, they keep their old relative transform forever.
                             const FVector TrainOriginOpenBVE(
                                 IpcActor->WorldX,
                                 IpcActor->WorldY,
@@ -2431,7 +2430,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                                 GetActorTransform().TransformPosition(
                                     ConvertOpenBVEPosition(InteriorWorldOpenBVE)));
                         }
-                        else
+                        else if (!bInteriorAttachedToCamera)
                         {
                             Component->SetWorldLocation(
                                 GetActorTransform().TransformPosition(
