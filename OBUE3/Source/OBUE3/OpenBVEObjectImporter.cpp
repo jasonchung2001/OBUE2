@@ -2107,28 +2107,45 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         SourceMatrix *
                         AxisConversion;
 
+                    bool bApplyInteriorAnimatedAxisCorrection = false;
                     if (bTrainSnapshot && bIsInterior)
                     {
                         FMatrix ReversedInteriorMatrix;
-                        if (TryBuildReversedInteriorRotation(
-                            Instance,
-                            SourceMatrix,
-                            AxisConversion,
-                            ReversedInteriorMatrix))
+                        bApplyInteriorAnimatedAxisCorrection =
+                            TryBuildReversedInteriorRotation(
+                                Instance,
+                                SourceMatrix,
+                                AxisConversion,
+                                ReversedInteriorMatrix);
+
+                        if (bApplyInteriorAnimatedAxisCorrection)
                         {
                             ConvertedMatrix = ReversedInteriorMatrix;
                         }
                     }
 
-                    FRotator ObjectRotator =
-                        FTransform(ConvertedMatrix).Rotator();
-                    if (!(bTrainSnapshot && bIsInterior))
+                    FQuat ObjectRotation =
+                        FTransform(ConvertedMatrix).GetRotation();
+
+                    if (bApplyInteriorAnimatedAxisCorrection)
                     {
+                        // The cab needle's local Unreal Y and Z axes need to be
+                        // reversed together. This is a 180-degree local rotation
+                        // around Unreal X, preserving a right-handed basis.
+                        const FQuat LocalAxisCorrection(
+                            FVector::ForwardVector,
+                            PI);
+                        ObjectRotation = ObjectRotation * LocalAxisCorrection;
+                    }
+                    else if (!(bTrainSnapshot && bIsInterior))
+                    {
+                        FRotator ObjectRotator = ObjectRotation.Rotator();
                         ObjectRotator.Pitch *= -1.0;
+                        ObjectRotation = ObjectRotator.Quaternion();
                     }
 
                     Component->SetWorldRotation(
-                        GetActorQuat() * ObjectRotator.Quaternion());
+                        GetActorQuat() * ObjectRotation);
                 }
                 }
 
@@ -3154,21 +3171,33 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                     ? ReversedInteriorMatrix
                     : ConvertedMatrix;
 
-                FRotator ObjectRotator =
-                    FTransform(InteriorRotationMatrix).Rotator();
+                FQuat ObjectRotation =
+                    FTransform(InteriorRotationMatrix).GetRotation();
+
+                if (bHasAnimatedRotation)
+                {
+                    // Reverse the local Unreal Y and Z axes together. This is
+                    // equivalent to a 180-degree local rotation around X.
+                    const FQuat LocalAxisCorrection(
+                        FVector::ForwardVector,
+                        PI);
+                    ObjectRotation = ObjectRotation * LocalAxisCorrection;
+                }
 
                 ProcMesh->SetWorldRotation(
-                    GetActorQuat() * ObjectRotator.Quaternion());
+                    GetActorQuat() * ObjectRotation);
 
+                const FRotator DebugRotator = ObjectRotation.Rotator();
                 UE_LOG(
                     LogTemp,
                     Display,
-                    TEXT("[OpenBVE Interior Rotation] Instance=%d | AnimatedMatrix=%s | ReversedRotator=(P=%.2f,Y=%.2f,R=%.2f)"),
+                    TEXT("[OpenBVE Interior Rotation] Instance=%d | AnimatedMatrix=%s | LocalAxisCorrection=%s | Rotator=(P=%.2f,Y=%.2f,R=%.2f)"),
                     static_cast<int32>(InstanceIdNumber),
                     bHasAnimatedRotation ? TEXT("used") : TEXT("missing"),
-                    ObjectRotator.Pitch,
-                    ObjectRotator.Yaw,
-                    ObjectRotator.Roll);
+                    bHasAnimatedRotation ? TEXT("180deg around local X") : TEXT("none"),
+                    DebugRotator.Pitch,
+                    DebugRotator.Yaw,
+                    DebugRotator.Roll);
             }
             else
             {
