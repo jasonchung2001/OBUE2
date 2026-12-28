@@ -29,6 +29,7 @@ public:
     {
 #if PLATFORM_WINDOWS
         double LastSnapshotRequestTime = 0.0;
+        double LastDynamicSnapshotRequestTime = 0.0;
         double LastStateRequestTime = 0.0;
         double LastTextureTelemetryTime = FPlatformTime::Seconds();
         constexpr double StatePollIntervalSeconds = 0.5;
@@ -187,6 +188,29 @@ public:
                     }
                 }
 
+                // Poll dynamic scenery separately from the large static snapshot.
+                // Defer while texture traffic is using the single IPC pipe.
+                if (bInitialSnapshotLoadingComplete.load(std::memory_order_acquire) &&
+                    !bTrainSnapshotDeferred &&
+                    CurrentTime - LastDynamicSnapshotRequestTime >= 0.2)
+                {
+                    FString DynamicSnapshotResponse;
+                    if (!SendRequest("{\"type\":\"getDynamicObjectSnapshot\"}\n",
+                        DynamicSnapshotResponse, 30.0))
+                    {
+                        if (!bStopRequested)
+                        {
+                            UE_LOG(LogTemp, Warning,
+                                TEXT("[OpenBVE IPC] Dynamic scenery snapshot request failed; reconnecting."));
+                            bReconnectRequested = true;
+                        }
+                        break;
+                    }
+                    DynamicObjectSnapshotQueue.Enqueue(
+                        MakeShared<FString, ESPMode::ThreadSafe>(MoveTemp(DynamicSnapshotResponse)));
+                    LastDynamicSnapshotRequestTime = FPlatformTime::Seconds();
+                }
+
                 // State responses contain the full car-state array. Poll them at a
                 // bounded rate and only after snapshot work has had first access
                 // to the pipe. Do not generate redundant car-state payloads while
@@ -326,6 +350,11 @@ public:
     {
         return TrainObjectSnapshotQueue.Dequeue(OutResponse);
     }
+
+    bool DequeueDynamicObjectSnapshot(TSharedPtr<FString, ESPMode::ThreadSafe>& OutResponse)
+    {
+        return DynamicObjectSnapshotQueue.Dequeue(OutResponse);
+    }
     bool DequeueTextureResponse(FString& OutResponse)
     {
         return TextureResponseQueue.Dequeue(OutResponse);
@@ -389,6 +418,7 @@ private:
 
     TQueue<TSharedPtr<FString, ESPMode::ThreadSafe>, EQueueMode::Mpsc> StaticObjectSnapshotQueue;
     TQueue<TSharedPtr<FString, ESPMode::ThreadSafe>, EQueueMode::Mpsc> TrainObjectSnapshotQueue;
+    TQueue<TSharedPtr<FString, ESPMode::ThreadSafe>, EQueueMode::Mpsc> DynamicObjectSnapshotQueue;
 
     TQueue<FString, EQueueMode::Mpsc> TextureRequestQueue;
     std::atomic<int32> TextureRequestsQueuedCount{ 0 };
@@ -695,6 +725,7 @@ void AOpenBVEIpcActor::Tick(float DeltaTime)
     const double SnapshotHandoffStartSeconds = FPlatformTime::Seconds();
     int32 SnapshotHandoffs = 0;
     int32 SnapshotCharactersHandedOff = 0;
+    int32 DynamicObjectSnapshotCharacters = 0;
 
     TSharedPtr<FString, ESPMode::ThreadSafe> SnapshotResponse;
     while (Worker->DequeueStaticObjectSnapshot(SnapshotResponse))
@@ -706,6 +737,16 @@ void AOpenBVEIpcActor::Tick(float DeltaTime)
         ++SnapshotHandoffs;
     }
 
+    TSharedPtr<FString, ESPMode::ThreadSafe> DynamicSnapshotResponse;
+    while (Worker->DequeueDynamicObjectSnapshot(DynamicSnapshotResponse))
+    {
+        DynamicObjectSnapshotCharacters += DynamicSnapshotResponse.IsValid() ? DynamicSnapshotResponse->Len() : 0;
+        DynamicObjectSnapshotJson = MoveTemp(DynamicSnapshotResponse);
+        DynamicObjectSnapshotReceived = DynamicObjectSnapshotJson.IsValid();
+        ++DynamicObjectSnapshotRevision;
+        ++SnapshotHandoffs;
+    }
+
     TSharedPtr<FString, ESPMode::ThreadSafe> TrainSnapshotResponse;
     while (Worker->DequeueTrainObjectSnapshot(TrainSnapshotResponse))
     {
@@ -714,6 +755,13 @@ void AOpenBVEIpcActor::Tick(float DeltaTime)
         TrainObjectSnapshotReceived = TrainObjectSnapshotJson.IsValid();
         ++TrainObjectSnapshotRevision;
         ++SnapshotHandoffs;
+    }
+
+    if (DynamicObjectSnapshotCharacters > 0)
+    {
+        UE_LOG(LogTemp, Display,
+            TEXT("[OpenBVE IPC] Dynamic scenery snapshot handed off | Characters=%d | Revision=%d"),
+            DynamicObjectSnapshotCharacters, DynamicObjectSnapshotRevision);
     }
 
     const double SnapshotHandoffMs =
