@@ -189,6 +189,36 @@ namespace
             }
         }
 
+        // An identity animated matrix means the object has no active animated
+        // rotation. Do not run the interior reversal or X/Z basis correction:
+        // those corrections would otherwise rotate an unanimated cab object.
+        constexpr double AnimatedRotationTolerance = 1.0e-6;
+        bool bHasAnimatedRotation = false;
+        for (int32 Row = 0; Row < 3; ++Row)
+        {
+            for (int32 Column = 0; Column < 3; ++Column)
+            {
+                const double Expected = Row == Column ? 1.0 : 0.0;
+                if (FMath::Abs(AnimatedSource.M[Row][Column] - Expected) >
+                    AnimatedRotationTolerance)
+                {
+                    bHasAnimatedRotation = true;
+                    break;
+                }
+            }
+
+            if (bHasAnimatedRotation)
+            {
+                break;
+            }
+        }
+
+        if (!bHasAnimatedRotation)
+        {
+            OutFailureReason = TEXT("animated rotation matrix is identity");
+            return false;
+        }
+
         // This is a pure rotation matrix, so transpose is its inverse.
         const FMatrix InverseAnimated =
             (AxisConversion.GetTransposed() *
@@ -3211,12 +3241,14 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             if (bTrainSnapshot && bIsInterior)
             {
                 FMatrix ReversedInteriorMatrix;
+                FString InteriorRotationFailureReason;
                 const bool bHasAnimatedRotation =
                     TryBuildReversedInteriorRotation(
                         Instance,
                         SourceMatrix,
                         AxisConversion,
-                        ReversedInteriorMatrix);
+                        ReversedInteriorMatrix,
+                        InteriorRotationFailureReason);
 
                 FMatrix InteriorRotationMatrix =
                     bHasAnimatedRotation
@@ -3231,13 +3263,14 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                 UE_LOG(
                     LogTemp,
                     Warning,
-                    TEXT("[OpenBVE Interior Axis Target] Path=Create Instance=%d Mesh=%d TrainSnapshot=%d Interior=%d AnimatedMatrix=%d CorrectionApplied=%d"),
+                    TEXT("[OpenBVE Interior Axis Target] Path=Create Instance=%d Mesh=%d TrainSnapshot=%d Interior=%d AnimatedMatrix=%d CorrectionApplied=%d Failure=%s"),
                     static_cast<int32>(InstanceIdNumber),
                     static_cast<int32>(MeshIdNumber),
                     bTrainSnapshot ? 1 : 0,
                     bIsInterior ? 1 : 0,
                     bHasAnimatedRotation ? 1 : 0,
-                    (bTrainSnapshot && bIsInterior && bHasAnimatedRotation) ? 1 : 0);
+                    (bTrainSnapshot && bIsInterior && bHasAnimatedRotation) ? 1 : 0,
+                    bHasAnimatedRotation ? TEXT("none") : *InteriorRotationFailureReason);
 
                 FQuat ObjectRotation =
                     FTransform(InteriorRotationMatrix).GetRotation();
