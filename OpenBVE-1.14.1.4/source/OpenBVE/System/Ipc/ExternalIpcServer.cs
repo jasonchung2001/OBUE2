@@ -486,6 +486,10 @@ namespace OpenBve
 {
 	get; set;
 }
+ [DataMember(Name = "animatedRotationMatrix")] public double[] AnimatedRotationMatrix
+{
+	get; set;
+}
  [DataMember(Name = "startingDistance")] public double StartingDistance
 {
 	get; set;
@@ -2047,6 +2051,7 @@ Normal = new[] { faceVertex.Normal.X, faceVertex.Normal.Y, faceVertex.Normal.Z }
 				}
 
 var matrix = state.ModelMatrix;
+				var animatedRotation = state.AnimatedRotation;
 				
 				result.Instances.Add(new StaticObjectInstanceData
                {
@@ -2058,6 +2063,12 @@ ModelMatrix = new[] {
                        matrix.Row1.X, matrix.Row1.Y, matrix.Row1.Z, matrix.Row1.W,
                        matrix.Row2.X, matrix.Row2.Y, matrix.Row2.Z, matrix.Row2.W,
                        matrix.Row3.X, matrix.Row3.Y, matrix.Row3.Z, matrix.Row3.W
+                   },
+AnimatedRotationMatrix = new[] {
+                       animatedRotation.Row0.X, animatedRotation.Row0.Y, animatedRotation.Row0.Z, animatedRotation.Row0.W,
+                       animatedRotation.Row1.X, animatedRotation.Row1.Y, animatedRotation.Row1.Z, animatedRotation.Row1.W,
+                       animatedRotation.Row2.X, animatedRotation.Row2.Y, animatedRotation.Row2.Z, animatedRotation.Row2.W,
+                       animatedRotation.Row3.X, animatedRotation.Row3.Y, animatedRotation.Row3.Z, animatedRotation.Row3.W
                    },
 StartingDistance = state.StartingDistance,
 EndingDistance = state.EndingDistance,
