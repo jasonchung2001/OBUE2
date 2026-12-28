@@ -170,6 +170,7 @@ namespace
         bOutRotatesAroundOpenBveX = false;
         OutConvertedAnimationAxis = FVector::ZeroVector;
         OutAnimationAngleDegrees = 0.0f;
+        OutConvertedAnimatedMatrix = FMatrix::Identity;
         OutConvertedFixedMatrix = FMatrix::Identity;
 
         const TArray<TSharedPtr<FJsonValue>>* AnimatedValues = nullptr;
@@ -2223,8 +2224,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         FVector ConvertedAnimationAxis = FVector::ZeroVector;
                         float AnimationAngleDegrees = 0.0f;
                         FMatrix ConvertedAnimatedMatrix = FMatrix::Identity;
-                        FMatrix ConvertedAnimatedMatrix = FMatrix::Identity;
-                FMatrix ConvertedFixedMatrix = FMatrix::Identity;
+                        FMatrix ConvertedFixedMatrix = FMatrix::Identity;
                         FString InteriorRotationFailureReason;
                         bHasReversedInteriorRotation =
                             TryBuildReversedInteriorRotation(
@@ -3307,6 +3307,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                 bool bRotatesAroundOpenBveX = false;
                 FVector ConvertedAnimationAxis = FVector::ZeroVector;
                 float AnimationAngleDegrees = 0.0f;
+                FMatrix ConvertedAnimatedMatrix = FMatrix::Identity;
                 FMatrix ConvertedFixedMatrix = FMatrix::Identity;
                 FString InteriorRotationFailureReason;
                 const bool bHasAnimatedRotation =
