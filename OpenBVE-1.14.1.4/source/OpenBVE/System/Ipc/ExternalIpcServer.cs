@@ -143,7 +143,7 @@ namespace OpenBve
 		private static int NextMeshId = 0;
 
 		// Set true ONLY if the Unreal client keeps mesh definitions cached by meshId.
-		private static readonly bool SendMeshDefinitionsOnce = true;
+		private static readonly bool SendMeshDefinitionsOnce = false;
 		private static readonly HashSet<int> SentMeshIds = new HashSet<int>();
 
 		// Dynamic scenery instances keep stable IDs across successive snapshots.
