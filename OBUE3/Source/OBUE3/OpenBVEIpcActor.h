@@ -194,6 +194,14 @@ public:
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "OpenBVE|Objects")
     int32 TrainObjectSnapshotRevision = 0;
+
+    TSharedPtr<FString, ESPMode::ThreadSafe> DynamicObjectSnapshotJson;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "OpenBVE|Objects")
+    bool DynamicObjectSnapshotReceived = false;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "OpenBVE|Objects")
+    int32 DynamicObjectSnapshotRevision = 0;
     // Send desired handle positions to OpenBVE.
 
     UFUNCTION(BlueprintCallable, Category = "OpenBVE|Controls")
