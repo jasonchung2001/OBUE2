@@ -1282,6 +1282,9 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             FirstInteriorMeshId
         );
     }
+    const int32 CachedMeshDefinitionCountBefore = CachedMeshDefinitions.Num();
+    TSet<int32> IncomingMeshDefinitionIds;
+
     TMap<int32, TSharedPtr<FJsonObject>> MeshesById =
         CachedMeshDefinitions;
 
@@ -1300,6 +1303,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         {
             const int32 MeshId = static_cast<int32>(MeshIdNumber);
 
+            IncomingMeshDefinitionIds.Add(MeshId);
             CachedMeshDefinitions.Add(MeshId, Mesh);
             MeshesById.Add(MeshId, Mesh);
         }
@@ -1327,6 +1331,109 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             SnapshotMeshIds.Add(static_cast<int32>(MeshIdNumber));
         }
     }
+
+    // Audit the exact ID relationship before geometry creation. This distinguishes
+    // definitions absent from the current payload from definitions missing in the
+    // persistent cache, and records representative unresolved instance references.
+    int32 MatchedSnapshotMeshIdCount = 0;
+    TArray<int32> MissingSnapshotMeshIdSamples;
+    TArray<int32> IncomingMeshIdSamples;
+
+    for (int32 MeshId : SnapshotMeshIds)
+    {
+        if (MeshesById.Contains(MeshId))
+        {
+            ++MatchedSnapshotMeshIdCount;
+        }
+        else if (MissingSnapshotMeshIdSamples.Num() < 12)
+        {
+            MissingSnapshotMeshIdSamples.Add(MeshId);
+        }
+    }
+
+    for (int32 MeshId : IncomingMeshDefinitionIds)
+    {
+        if (IncomingMeshIdSamples.Num() >= 12)
+        {
+            break;
+        }
+        IncomingMeshIdSamples.Add(MeshId);
+    }
+
+    FString MissingMeshIdSampleText;
+    for (int32 Index = 0; Index < MissingSnapshotMeshIdSamples.Num(); ++Index)
+    {
+        if (Index > 0)
+        {
+            MissingMeshIdSampleText += TEXT(",");
+        }
+        MissingMeshIdSampleText += FString::FromInt(MissingSnapshotMeshIdSamples[Index]);
+    }
+
+    FString IncomingMeshIdSampleText;
+    for (int32 Index = 0; Index < IncomingMeshIdSamples.Num(); ++Index)
+    {
+        if (Index > 0)
+        {
+            IncomingMeshIdSampleText += TEXT(",");
+        }
+        IncomingMeshIdSampleText += FString::FromInt(IncomingMeshIdSamples[Index]);
+    }
+
+    FString UnmatchedInstanceSampleText;
+    for (const TSharedPtr<FJsonValue>& InstanceValue : *InstanceArray)
+    {
+        if (!InstanceValue.IsValid() || InstanceValue->Type != EJson::Object)
+        {
+            continue;
+        }
+
+        const TSharedPtr<FJsonObject> Instance = InstanceValue->AsObject();
+        double MeshIdNumber = INDEX_NONE;
+        double InstanceIdNumber = INDEX_NONE;
+        if (!Instance.IsValid() ||
+            !Instance->TryGetNumberField(TEXT("meshId"), MeshIdNumber))
+        {
+            continue;
+        }
+
+        const int32 MeshId = static_cast<int32>(MeshIdNumber);
+        if (MeshesById.Contains(MeshId))
+        {
+            continue;
+        }
+
+        Instance->TryGetNumberField(TEXT("instanceId"), InstanceIdNumber);
+        if (!UnmatchedInstanceSampleText.IsEmpty())
+        {
+            UnmatchedInstanceSampleText += TEXT(",");
+        }
+        UnmatchedInstanceSampleText += FString::Printf(
+            TEXT("%d:%d"),
+            static_cast<int32>(InstanceIdNumber),
+            MeshId);
+
+        if (UnmatchedInstanceSampleText.Len() >= 160)
+        {
+            break;
+        }
+    }
+
+    UE_LOG(
+        LogTemp,
+        Warning,
+        TEXT("[OpenBVE Mesh ID Audit] Snapshot=%s | Revision=%d | CacheBefore=%d | IncomingDefinitions=%d | CacheAfter=%d | ReferencedUnique=%d | Matched=%d | Unmatched=%d | IncomingSample=[%s] | MissingMeshIdSample=[%s] | UnmatchedInstance:MeshSample=[%s]"),
+        bTrainSnapshot ? TEXT("TRAIN") : TEXT("SCENERY"),
+        SnapshotRevision,
+        CachedMeshDefinitionCountBefore,
+        IncomingMeshDefinitionIds.Num(),
+        MeshesById.Num(),
+        SnapshotMeshIds.Num(),
+        MatchedSnapshotMeshIdCount,
+        SnapshotMeshIds.Num() - MatchedSnapshotMeshIdCount,
+        *IncomingMeshIdSampleText,
+        *MissingMeshIdSampleText,
+        *UnmatchedInstanceSampleText);
 
     TSet<FString> RequiredTextureIds;
 
