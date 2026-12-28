@@ -248,7 +248,6 @@ namespace
             AxisConversion.GetTransposed() *
             AnimatedSource *
             AxisConversion;
-        OutConvertedAnimatedMatrix = ConvertedAnimated;
 
         const TArray<TSharedPtr<FJsonValue>>* AnimatedXValues = nullptr;
         const bool bHasAnimatedXMatrix =
@@ -288,6 +287,7 @@ namespace
                     AxisConversion.GetTransposed() *
                     AnimatedXSource *
                     AxisConversion;
+                OutConvertedAnimatedMatrix = ConvertedAnimatedX;
 
                 const FQuat XRotation =
                     FTransform(ConvertedAnimatedX).GetRotation();
@@ -3420,7 +3420,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                     bIsInterior ? 1 : 0,
                     bHasAnimatedRotation ? 1 : 0,
                     (bTrainSnapshot && bIsInterior && bApplyInteriorAnimatedAxisCorrection) ? 1 : 0,
-                    bHasAnimatedRotation ? TEXT("none") : *InteriorRotationFailureReason);
+                    InteriorRotationFailureReason.IsEmpty() ? TEXT("none") : *InteriorRotationFailureReason);
 
                 FQuat ObjectRotation =
                     FTransform(InteriorRotationMatrix).GetRotation();
@@ -3469,7 +3469,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                     UE_LOG(
                         LogTemp,
                         Warning,
-                        TEXT("[OpenBVE Needle Transform Debug] Instance=%d Mesh=%d Axis=%s AngleDeg=%.3f XAxisAnimation=%d AnimBasis=(%s)|(%s)|(%s) FixedBasis=(%s)|(%s)|(%s) FinalBasis=(%s)|(%s)|(%s)"),
+                        TEXT("[OpenBVE Needle Transform Debug] Instance=%d Mesh=%d Axis=%s AngleDeg=%.3f XAxisAnimation=%d XAnimBasis=(%s)|(%s)|(%s) FixedBasis=(%s)|(%s)|(%s) FinalBasis=(%s)|(%s)|(%s)"),
                         static_cast<int32>(InstanceIdNumber),
                         static_cast<int32>(MeshIdNumber),
                         *ConvertedAnimationAxis.ToString(),
