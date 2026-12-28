@@ -223,6 +223,11 @@ public:
 
     bool DequeueTextureResponse(FString& OutResponse);
 
+    // Called by the importer only after the handed-off snapshot revision is fully processed.
+    void NotifySnapshotImportComplete(
+        bool bTrainSnapshot,
+        bool bDynamicSnapshot = false);
+
     // Car-state polling remains disabled until the initial scenery/train
     // snapshots have completed their Unreal-side import.
     void SetInitialSnapshotLoadingComplete(bool bComplete);
