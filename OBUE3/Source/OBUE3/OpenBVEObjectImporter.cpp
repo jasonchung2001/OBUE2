@@ -30,6 +30,80 @@ namespace
         TArray<FColor> Colors;
     };
 
+    static bool ValidateProcMeshSection(
+        const FOpenBVESectionBuildData& Section,
+        FString& OutReason)
+    {
+        const int32 VertexCount = Section.Vertices.Num();
+        if (VertexCount == 0)
+        {
+            OutReason = TEXT("no vertices");
+            return false;
+        }
+        if (Section.Triangles.Num() < 3 || Section.Triangles.Num() % 3 != 0)
+        {
+            OutReason = FString::Printf(TEXT("invalid triangle count %d"), Section.Triangles.Num());
+            return false;
+        }
+
+        const auto OptionalArrayMatches = [VertexCount](int32 Count)
+        {
+            return Count == 0 || Count == VertexCount;
+        };
+        if (!OptionalArrayMatches(Section.Normals.Num()) ||
+            !OptionalArrayMatches(Section.UVs.Num()) ||
+            !OptionalArrayMatches(Section.Colors.Num()) ||
+            !OptionalArrayMatches(Section.Tangents.Num()))
+        {
+            OutReason = FString::Printf(
+                TEXT("attribute length mismatch: V=%d N=%d UV=%d C=%d T=%d"),
+                VertexCount, Section.Normals.Num(), Section.UVs.Num(),
+                Section.Colors.Num(), Section.Tangents.Num());
+            return false;
+        }
+
+        for (int32 VertexIndex = 0; VertexIndex < VertexCount; ++VertexIndex)
+        {
+            if (Section.Vertices[VertexIndex].ContainsNaN())
+            {
+                OutReason = FString::Printf(TEXT("vertex %d contains NaN/Inf"), VertexIndex);
+                return false;
+            }
+            if (Section.Normals.IsValidIndex(VertexIndex) &&
+                Section.Normals[VertexIndex].ContainsNaN())
+            {
+                OutReason = FString::Printf(TEXT("normal %d contains NaN/Inf"), VertexIndex);
+                return false;
+            }
+            if (Section.UVs.IsValidIndex(VertexIndex) &&
+                Section.UVs[VertexIndex].ContainsNaN())
+            {
+                OutReason = FString::Printf(TEXT("UV %d contains NaN/Inf"), VertexIndex);
+                return false;
+            }
+            if (Section.Tangents.IsValidIndex(VertexIndex) &&
+                Section.Tangents[VertexIndex].TangentX.ContainsNaN())
+            {
+                OutReason = FString::Printf(TEXT("tangent %d contains NaN/Inf"), VertexIndex);
+                return false;
+            }
+        }
+
+        for (int32 TriangleIndex = 0; TriangleIndex < Section.Triangles.Num(); ++TriangleIndex)
+        {
+            const int32 VertexIndex = Section.Triangles[TriangleIndex];
+            if (VertexIndex < 0 || VertexIndex >= VertexCount)
+            {
+                OutReason = FString::Printf(
+                    TEXT("triangle index %d references vertex %d (vertex count %d)"),
+                    TriangleIndex, VertexIndex, VertexCount);
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     static bool ReadNumberArray(
         const TSharedPtr<FJsonObject>& Object,
         const FString& Field,
@@ -312,7 +386,17 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
                 ? bIsInteriorComponent
                 : !bIsInteriorComponent;
 
-            Component->SetVisibility(bShouldBeVisible, true);
+            // Avoid issuing redundant visibility changes every frame. These calls
+            // can enqueue render-state work even when the camera mode is unchanged.
+            if (Component->IsVisible() != bShouldBeVisible)
+            {
+                UE_LOG(LogTemp, Verbose,
+                    TEXT("[OpenBVE Component Lifecycle] Visibility change | %s | %s -> %s"),
+                    *Component->GetName(),
+                    Component->IsVisible() ? TEXT("visible") : TEXT("hidden"),
+                    bShouldBeVisible ? TEXT("visible") : TEXT("hidden"));
+                Component->SetVisibility(bShouldBeVisible, true);
+            }
         }
     }
     // Process texture responses received by the IPC worker.
@@ -752,6 +836,11 @@ void AOpenBVEObjectImporter::ClearImportedObjects()
     {
         if (IsValid(Component))
         {
+            UE_LOG(LogTemp, Warning,
+                TEXT("[OpenBVE Component Lifecycle] Destroying imported component | Name=%s | Registered=%d | Owner=%s"),
+                *Component->GetName(),
+                Component->IsRegistered() ? 1 : 0,
+                IsValid(Component->GetOwner()) ? *Component->GetOwner()->GetName() : TEXT("none"));
             Component->DestroyComponent();
         }
     }
@@ -1985,6 +2074,30 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                 continue;
             }
 
+            FString ValidationFailure;
+            if (!ValidateProcMeshSection(Section, ValidationFailure))
+            {
+                UE_LOG(LogTemp, Error,
+                    TEXT("[OpenBVE Mesh Validation] Rejecting section | Snapshot=%s | Revision=%d | Mesh=%d | Material=%d | Instance=%d | Reason=%s"),
+                    bTrainSnapshot ? TEXT("TRAIN") : TEXT("SCENERY"),
+                    SnapshotRevision,
+                    CurrentMeshId,
+                    MaterialIndex,
+                    static_cast<int32>(InstanceIdNumber),
+                    *ValidationFailure);
+                continue;
+            }
+
+            UE_LOG(LogTemp, Verbose,
+                TEXT("[OpenBVE Mesh Validation] Section accepted | Snapshot=%s | Revision=%d | Mesh=%d | Material=%d | Instance=%d | Vertices=%d | Triangles=%d"),
+                bTrainSnapshot ? TEXT("TRAIN") : TEXT("SCENERY"),
+                SnapshotRevision,
+                CurrentMeshId,
+                MaterialIndex,
+                static_cast<int32>(InstanceIdNumber),
+                Section.Vertices.Num(),
+                Section.Triangles.Num() / 3);
+
             const double MeshSectionStartSeconds = FPlatformTime::Seconds();
             ProcMesh->CreateMeshSection(
                 MaterialIndex,
@@ -2719,6 +2832,13 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
         if (Component && IsValid(Component->Get()))
         {
+            UE_LOG(LogTemp, Warning,
+                TEXT("[OpenBVE Component Lifecycle] Removing stale instance | Snapshot=%s | Revision=%d | Instance=%d | Component=%s | Registered=%d"),
+                bTrainSnapshot ? TEXT("TRAIN") : TEXT("SCENERY"),
+                SnapshotRevision,
+                InstanceId,
+                *Component->Get()->GetName(),
+                Component->Get()->IsRegistered() ? 1 : 0);
             Component->Get()->DestroyComponent();
             if (bTrainSnapshot)
             {
