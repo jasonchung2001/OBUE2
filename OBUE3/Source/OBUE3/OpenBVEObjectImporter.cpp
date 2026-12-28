@@ -623,6 +623,28 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
             bCameraIsInterior ? TEXT("true") : TEXT("false"),
             bInteriorGateOpen ? TEXT("OPEN") : TEXT("CLOSED"),
             InteriorGateReason);
+        if (bIpcValid && bCameraStateValid)
+        {
+            const FVector CameraOpenBVE(
+                IpcActor->CameraState.X,
+                IpcActor->CameraState.Y,
+                IpcActor->CameraState.Z);
+            const FVector TrainOpenBVE(
+                IpcActor->WorldX,
+                IpcActor->WorldY,
+                IpcActor->WorldZ);
+            const FVector CameraMinusTrain = CameraOpenBVE - TrainOpenBVE;
+
+            UE_LOG(
+                LogTemp,
+                Warning,
+                TEXT("[OpenBVE Interior Origin Debug] Camera=(%.3f, %.3f, %.3f) | Train=(%.3f, %.3f, %.3f) | CameraMinusTrain=(%.3f, %.3f, %.3f) | CameraInterior=%s"),
+                CameraOpenBVE.X, CameraOpenBVE.Y, CameraOpenBVE.Z,
+                TrainOpenBVE.X, TrainOpenBVE.Y, TrainOpenBVE.Z,
+                CameraMinusTrain.X, CameraMinusTrain.Y, CameraMinusTrain.Z,
+                bCameraIsInterior ? TEXT("true") : TEXT("false"));
+        }
+
         LastImporterHeartbeatSeconds = ImporterNowSeconds;
     }
 
