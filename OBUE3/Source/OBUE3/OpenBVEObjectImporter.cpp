@@ -660,13 +660,74 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
             {
                 UE_LOG(
                     LogTemp,
-                    Verbose,
-                    TEXT("[OpenBVE Component Lifecycle] Visibility change | %s | %s -> %s"),
+                    Warning,
+                    TEXT("[OpenBVE Component Lifecycle] Visibility change | %s | %s -> %s | CameraInterior=%s"),
                     *Component->GetName(),
                     Component->IsVisible() ? TEXT("visible") : TEXT("hidden"),
-                    bShouldBeVisible ? TEXT("visible") : TEXT("hidden"));
+                    bShouldBeVisible ? TEXT("visible") : TEXT("hidden"),
+                    bIsInteriorCamera ? TEXT("true") : TEXT("false"));
                 Component->SetVisibility(bShouldBeVisible, true);
             }
+        }
+
+        // Emit a compact diagnostic periodically so we can distinguish a
+        // visibility problem from an incorrect camera-relative transform.
+        static double LastInteriorDiagnosticSeconds = 0.0;
+        const double InteriorDiagnosticNow = FPlatformTime::Seconds();
+        if (InteriorDiagnosticNow - LastInteriorDiagnosticSeconds >= 5.0)
+        {
+            int32 VisibleInteriorCount = 0;
+            UProceduralMeshComponent* SampleInteriorComponent = nullptr;
+            for (UProceduralMeshComponent* Component : ImportedTrainInteriorComponents)
+            {
+                if (!IsValid(Component))
+                {
+                    continue;
+                }
+                if (Component->IsVisible())
+                {
+                    ++VisibleInteriorCount;
+                }
+                if (!SampleInteriorComponent)
+                {
+                    SampleInteriorComponent = Component;
+                }
+            }
+
+            const FTransform CameraTransform =
+                IsValid(CameraRoot) ? CameraRoot->GetComponentTransform() : FTransform::Identity;
+            if (IsValid(SampleInteriorComponent))
+            {
+                const FBoxSphereBounds ComponentBounds = SampleInteriorComponent->Bounds;
+                UE_LOG(
+                    LogTemp,
+                    Warning,
+                    TEXT("[OpenBVE Interior State] CameraInterior=%s | ModeValid=%s | Visible=%d/%d | Camera=%s | Sample=%s | Parent=%s | Relative=%s | World=%s | BoundsOrigin=%s | BoundsRadius=%.1f"),
+                    bIsInteriorCamera ? TEXT("true") : TEXT("false"),
+                    IpcActor->CameraState.bInteriorModeValid ? TEXT("true") : TEXT("false"),
+                    VisibleInteriorCount,
+                    ImportedTrainInteriorComponents.Num(),
+                    *CameraTransform.ToHumanReadableString(),
+                    *SampleInteriorComponent->GetName(),
+                    *GetNameSafe(SampleInteriorComponent->GetAttachParent()),
+                    *SampleInteriorComponent->GetRelativeTransform().ToHumanReadableString(),
+                    *SampleInteriorComponent->GetComponentTransform().ToHumanReadableString(),
+                    *ComponentBounds.Origin.ToString(),
+                    ComponentBounds.SphereRadius);
+            }
+            else
+            {
+                UE_LOG(
+                    LogTemp,
+                    Warning,
+                    TEXT("[OpenBVE Interior State] CameraInterior=%s | ModeValid=%s | Visible=%d/%d | Camera=%s | No valid interior component"),
+                    bIsInteriorCamera ? TEXT("true") : TEXT("false"),
+                    IpcActor->CameraState.bInteriorModeValid ? TEXT("true") : TEXT("false"),
+                    VisibleInteriorCount,
+                    ImportedTrainInteriorComponents.Num(),
+                    *CameraTransform.ToHumanReadableString());
+            }
+            LastInteriorDiagnosticSeconds = InteriorDiagnosticNow;
         }
     }
     // Process texture responses received by the IPC worker.
