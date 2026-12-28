@@ -584,23 +584,45 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
     }
 
     // Low-frequency heartbeat to distinguish an inactive importer from a
-    // snapshot-dispatch problem. Keep this outside all import/IPC gates.
+    // snapshot-dispatch problem and to expose every condition of the interior
+    // camera-state gate. Keep this outside all import/IPC gates.
     static double LastImporterHeartbeatSeconds = 0.0;
     const double ImporterNowSeconds = FPlatformTime::Seconds();
     if (ImporterNowSeconds - LastImporterHeartbeatSeconds >= 5.0)
     {
+        const bool bIpcValid = IsValid(IpcActor);
+        const bool bCameraStateValid =
+            bIpcValid && IpcActor->CameraStateValid;
+        const bool bInteriorModeValid =
+            bIpcValid && IpcActor->CameraState.bInteriorModeValid;
+        const bool bCameraIsInterior =
+            bIpcValid && IpcActor->CameraState.bIsInterior;
+        const bool bInteriorGateOpen =
+            bIpcValid && bCameraStateValid && bInteriorModeValid;
+
+        const TCHAR* InteriorGateReason =
+            !bIpcValid ? TEXT("IPC_INVALID") :
+            !bCameraStateValid ? TEXT("CAMERA_STATE_INVALID") :
+            !bInteriorModeValid ? TEXT("INTERIOR_MODE_INVALID") :
+            TEXT("OPEN");
+
         UE_LOG(
             LogTemp,
             Warning,
-            TEXT("[OpenBVE Importer Heartbeat] Tick active | AutoImport=%s | IPCValid=%s | StaticReceived=%s | StaticRevision=%d | TrainReceived=%s | TrainRevision=%d | SnapshotActive=%s | ActiveIsTrain=%s"),
+            TEXT("[OpenBVE Importer Heartbeat] Tick active | AutoImport=%s | IPCValid=%s | StaticReceived=%s | StaticRevision=%d | TrainReceived=%s | TrainRevision=%d | SnapshotActive=%s | ActiveIsTrain=%s | CameraStateValid=%s | InteriorModeValid=%s | IsInterior=%s | InteriorGate=%s | GateReason=%s"),
             bImportAutomatically ? TEXT("true") : TEXT("false"),
-            IsValid(IpcActor) ? TEXT("true") : TEXT("false"),
-            IsValid(IpcActor) && IpcActor->StaticObjectSnapshotReceived ? TEXT("true") : TEXT("false"),
-            IsValid(IpcActor) ? IpcActor->StaticObjectSnapshotRevision : INDEX_NONE,
-            IsValid(IpcActor) && IpcActor->TrainObjectSnapshotReceived ? TEXT("true") : TEXT("false"),
-            IsValid(IpcActor) ? IpcActor->TrainObjectSnapshotRevision : INDEX_NONE,
+            bIpcValid ? TEXT("true") : TEXT("false"),
+            bIpcValid && IpcActor->StaticObjectSnapshotReceived ? TEXT("true") : TEXT("false"),
+            bIpcValid ? IpcActor->StaticObjectSnapshotRevision : INDEX_NONE,
+            bIpcValid && IpcActor->TrainObjectSnapshotReceived ? TEXT("true") : TEXT("false"),
+            bIpcValid ? IpcActor->TrainObjectSnapshotRevision : INDEX_NONE,
             bSnapshotProcessingActive ? TEXT("true") : TEXT("false"),
-            bActiveSnapshotIsTrain ? TEXT("true") : TEXT("false"));
+            bActiveSnapshotIsTrain ? TEXT("true") : TEXT("false"),
+            bCameraStateValid ? TEXT("true") : TEXT("false"),
+            bInteriorModeValid ? TEXT("true") : TEXT("false"),
+            bCameraIsInterior ? TEXT("true") : TEXT("false"),
+            bInteriorGateOpen ? TEXT("OPEN") : TEXT("CLOSED"),
+            InteriorGateReason);
         LastImporterHeartbeatSeconds = ImporterNowSeconds;
     }
 
