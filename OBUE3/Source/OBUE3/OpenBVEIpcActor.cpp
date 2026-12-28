@@ -761,10 +761,8 @@ void AOpenBVEIpcActor::Tick(float DeltaTime)
     int32 SnapshotCharactersHandedOff = 0;
     int32 DynamicObjectSnapshotCharacters = 0;
 
-    // Read the flags before draining, so a set flag implies its data is queued.
-    const bool bStaticWasPending = Worker->bStaticPending;
-    const bool bTrainWasPending = Worker->bTrainPending;
-    const bool bDynamicWasPending = Worker->bDynamicPending;
+    // Pending flags remain set until the importer explicitly reports completion.
+    // Dequeuing a JSON buffer is only a handoff, not the end of its import.
 
     TSharedPtr<FString, ESPMode::ThreadSafe> SnapshotResponse;
     while (Worker->DequeueStaticObjectSnapshot(SnapshotResponse))
@@ -795,10 +793,6 @@ void AOpenBVEIpcActor::Tick(float DeltaTime)
         ++TrainObjectSnapshotRevision;
         ++SnapshotHandoffs;
     }
-
-    if (bStaticWasPending && !StaticObjectSnapshotJson.IsValid()) { Worker->bStaticPending = false; }
-    if (bTrainWasPending && !TrainObjectSnapshotJson.IsValid()) { Worker->bTrainPending = false; }
-    if (bDynamicWasPending && !DynamicObjectSnapshotJson.IsValid()) { Worker->bDynamicPending = false; }
 
     if (DynamicObjectSnapshotCharacters > 0)
     {
@@ -892,6 +886,34 @@ void AOpenBVEIpcActor::RequestTexture(
     }
 
     Worker->QueueGetTexture(TextureId, bIncludePixels);
+}
+
+void AOpenBVEIpcActor::NotifySnapshotImportComplete(
+    bool bTrainSnapshot,
+    bool bDynamicSnapshot)
+{
+    if (Worker == nullptr)
+    {
+        return;
+    }
+
+    if (bTrainSnapshot)
+    {
+        Worker->bTrainPending.store(false, std::memory_order_release);
+    }
+    else if (bDynamicSnapshot)
+    {
+        Worker->bDynamicPending.store(false, std::memory_order_release);
+    }
+    else
+    {
+        Worker->bStaticPending.store(false, std::memory_order_release);
+    }
+
+    UE_LOG(LogTemp, Verbose,
+        TEXT("[OpenBVE IPC] %s snapshot import completed; next refresh may be requested."),
+        bTrainSnapshot ? TEXT("Train") :
+            (bDynamicSnapshot ? TEXT("Dynamic") : TEXT("Scenery")));
 }
 
 void AOpenBVEIpcActor::SetInitialSnapshotLoadingComplete(bool bComplete)
