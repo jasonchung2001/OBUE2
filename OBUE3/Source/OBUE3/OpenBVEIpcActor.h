@@ -210,6 +210,10 @@ public:
 
     bool DequeueTextureResponse(FString& OutResponse);
 
+    // Car-state polling remains disabled until the initial scenery/train
+    // snapshots have completed their Unreal-side import.
+    void SetInitialSnapshotLoadingComplete(bool bComplete);
+
 protected:
 
     virtual void BeginPlay() override;
