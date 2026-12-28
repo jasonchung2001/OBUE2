@@ -241,30 +241,104 @@ namespace
             return false;
         }
 
-        // Determine the animation axis after converting it into Unreal
-        // coordinates. OpenBVE X maps to Unreal -Y in this basis conversion.
-        // The 180-degree basis corrections are intended only for X-axis
-        // animated needles, not for Y/Z animated cab parts.
+        // Keep the combined animated matrix for composition, but identify
+        // the X-function axis from its own component. Extracting an axis from
+        // the combined X*Y*Z matrix produces an unrelated diagonal axis.
         const FMatrix ConvertedAnimated =
             AxisConversion.GetTransposed() *
             AnimatedSource *
             AxisConversion;
         OutConvertedAnimatedMatrix = ConvertedAnimated;
-        const FQuat AnimatedRotation =
-            FTransform(ConvertedAnimated).GetRotation();
-        FVector AnimatedAxis = FVector::ZeroVector;
-        float AnimatedAngle = 0.0f;
-        AnimatedRotation.ToAxisAndAngle(AnimatedAxis, AnimatedAngle);
-        if (!AnimatedAxis.IsNearlyZero())
+
+        const TArray<TSharedPtr<FJsonValue>>* AnimatedXValues = nullptr;
+        const bool bHasAnimatedXMatrix =
+            Instance->TryGetArrayField(
+                TEXT("animatedRotationXMatrix"),
+                AnimatedXValues) &&
+            AnimatedXValues != nullptr &&
+            AnimatedXValues->Num() >= 16;
+
+        FMatrix ConvertedAnimatedX = FMatrix::Identity;
+        bool bAnimatedXMatrixValid = bHasAnimatedXMatrix;
+        if (bAnimatedXMatrixValid)
         {
-            AnimatedAxis.Normalize();
+            FMatrix AnimatedXSource = FMatrix::Identity;
+            for (int32 Row = 0; Row < 4 && bAnimatedXMatrixValid; ++Row)
+            {
+                for (int32 Column = 0; Column < 4; ++Column)
+                {
+                    const int32 ValueIndex = Row * 4 + Column;
+                    const TSharedPtr<FJsonValue>& Value = (*AnimatedXValues)[ValueIndex];
+                    if (!Value.IsValid() || Value->Type != EJson::Number)
+                    {
+                        bAnimatedXMatrixValid = false;
+                        OutFailureReason = FString::Printf(
+                            TEXT("animatedRotationXMatrix value %d is not numeric"),
+                            ValueIndex);
+                        break;
+                    }
+
+                    AnimatedXSource.M[Row][Column] = Value->AsNumber();
+                }
+            }
+
+            if (bAnimatedXMatrixValid)
+            {
+                ConvertedAnimatedX =
+                    AxisConversion.GetTransposed() *
+                    AnimatedXSource *
+                    AxisConversion;
+
+                const FQuat XRotation =
+                    FTransform(ConvertedAnimatedX).GetRotation();
+                FVector MatrixAxis = FVector::ZeroVector;
+                float XAngle = 0.0f;
+                XRotation.ToAxisAndAngle(MatrixAxis, XAngle);
+                OutAnimationAngleDegrees = FMath::RadiansToDegrees(XAngle);
+            }
+        }
+        else
+        {
+            OutFailureReason =
+                TEXT("animatedRotationXMatrix missing; update the OpenBVE IPC host");
+        }
+
+        // The axis is exported independently of the angle, so it remains
+        // available even when the X function currently evaluates to zero.
+        // OpenBVE-space (X,Y,Z) maps to Unreal (Z,-X,Y).
+        TArray<double> XDirection;
+        if (ReadNumberArray(
+                Instance,
+                TEXT("animatedRotationXDirection"),
+                XDirection) &&
+            XDirection.Num() >= 3)
+        {
+            OutConvertedAnimationAxis = FVector(
+                XDirection[2],
+                -XDirection[0],
+                XDirection[1]);
+            OutConvertedAnimationAxis.Normalize();
+        }
+        else if (bAnimatedXMatrixValid)
+        {
+            const FQuat XRotation =
+                FTransform(ConvertedAnimatedX).GetRotation();
+            FVector MatrixAxis = FVector::ZeroVector;
+            float XAngle = 0.0f;
+            XRotation.ToAxisAndAngle(MatrixAxis, XAngle);
+            if (!MatrixAxis.IsNearlyZero())
+            {
+                OutConvertedAnimationAxis = MatrixAxis.GetSafeNormal();
+            }
+        }
+
+        if (!OutConvertedAnimationAxis.IsNearlyZero())
+        {
             bOutRotatesAroundOpenBveX =
                 FMath::Abs(FVector::DotProduct(
-                    AnimatedAxis,
+                    OutConvertedAnimationAxis,
                     FVector(0.0, -1.0, 0.0))) > 0.98;
         }
-        OutConvertedAnimationAxis = AnimatedAxis;
-        OutAnimationAngleDegrees = FMath::RadiansToDegrees(AnimatedAngle);
 
         // This is a pure rotation matrix, so transpose is its inverse.
         const FMatrix InverseAnimated = ConvertedAnimated.GetTransposed();
