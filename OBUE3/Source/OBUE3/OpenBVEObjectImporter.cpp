@@ -607,7 +607,9 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
     // In interior mode, attach the cab components to the camera while preserving
     // each component's current world transform. This makes the entire cab move
     // rigidly with the camera without changing its existing placement.
-    if (IsValid(IpcActor) && IpcActor->CameraStateValid)
+    if (IsValid(IpcActor) &&
+        IpcActor->CameraStateValid &&
+        IpcActor->CameraState.bInteriorModeValid)
     {
         const bool bIsInteriorCamera = IpcActor->CameraState.bIsInterior;
         USceneComponent* CameraRoot =
