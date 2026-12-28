@@ -1985,14 +1985,27 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                     FVector OpenBVEPosition = FVector::ZeroVector;
                     bool bHasPosition = false;
 
-                    // Train-object Position offsets are stored in the model
-                    // matrix translation. Static and dynamic scenery use WorldPosition.
-                    if (bTrainSnapshot && bHasModelMatrix)
+                    // ObjectState.ModelMatrix is the world-space transform. OpenBVE applies
+                    // Camera.TranslationMatrix later during rendering; WorldPosition can
+                    // be camera-dependent for some animated objects.
+                    if (bHasModelMatrix)
                     {
                         OpenBVEPosition = FVector(
                             ModelMatrixValues[12],
                             ModelMatrixValues[13],
                             -ModelMatrixValues[14]);
+                        bHasPosition = true;
+                    }
+                    else if (ReadNumberArray(
+                        Instance,
+                        TEXT("worldPosition"),
+                        PositionValues) &&
+                        PositionValues.Num() >= 3)
+                    {
+                        OpenBVEPosition = FVector(
+                            PositionValues[0],
+                            PositionValues[1],
+                            PositionValues[2]);
                         bHasPosition = true;
                     }
                     else if (ReadNumberArray(
