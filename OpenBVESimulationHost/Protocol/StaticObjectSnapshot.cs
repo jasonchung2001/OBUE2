@@ -84,6 +84,13 @@ namespace OpenBVESimulationHost.Protocol
         [DataMember(Name = "worldPosition")] public double[] WorldPosition { get; set; }
         // 16 row-major values, passed through unchanged from OpenBVE.
         [DataMember(Name = "modelMatrix")] public double[] ModelMatrix { get; set; }
+        // Function-driven rotations exported separately by OpenBVE. Matrices are 16 row-major values.
+        [DataMember(Name = "animatedRotationMatrix")] public double[] AnimatedRotationMatrix { get; set; }
+        [DataMember(Name = "animatedRotationXMatrix")] public double[] AnimatedRotationXMatrix { get; set; }
+        [DataMember(Name = "animatedRotationYMatrix")] public double[] AnimatedRotationYMatrix { get; set; }
+        [DataMember(Name = "animatedRotationZMatrix")] public double[] AnimatedRotationZMatrix { get; set; }
+        // Effective OpenBVE X-rotation axis after any interior reversal: [x, y, z].
+        [DataMember(Name = "animatedRotationXDirection")] public double[] AnimatedRotationXDirection { get; set; }
         [DataMember(Name = "startingDistance")] public double StartingDistance { get; set; }
         [DataMember(Name = "endingDistance")] public double EndingDistance { get; set; }
         [DataMember(Name = "daytimeNighttimeBlend")] public int DaytimeNighttimeBlend { get; set; }
