@@ -244,7 +244,7 @@ namespace
         const FQuat AnimatedRotation =
             FTransform(ConvertedAnimated).GetRotation();
         FVector AnimatedAxis = FVector::ZeroVector;
-        double AnimatedAngle = 0.0;
+        float AnimatedAngle = 0.0f;
         AnimatedRotation.ToAxisAndAngle(AnimatedAxis, AnimatedAngle);
         if (!AnimatedAxis.IsNearlyZero())
         {
@@ -2242,10 +2242,6 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         {
                             RotateUnrealZ180(ConvertedMatrix);
                             RotateUnrealX180(ConvertedMatrix);
-                            const FQuat LocalAxisCorrection(
-                                FVector::ForwardVector,
-                                PI);
-                            ObjectRotation = ObjectRotation * LocalAxisCorrection;
                         }
 
                         UE_LOG(
