@@ -7,6 +7,7 @@
 #include "OpenBVEObjectImporter.generated.h"
 
 class AOpenBVEIpcActor;
+class AOpenBVECameraActor;
 class UProceduralMeshComponent;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
@@ -226,6 +227,11 @@ private:
     // Train interior objects
     UPROPERTY(Transient)
     TArray<TObjectPtr<UProceduralMeshComponent>> ImportedTrainInteriorComponents;
+
+    // Interior cab components are attached to the active OpenBVE camera in interior mode.
+    UPROPERTY(Transient)
+    TObjectPtr<AOpenBVECameraActor> InteriorCameraActor = nullptr;
+    bool bInteriorCameraTickPrerequisiteAdded = false;
 
     TMap<int32, TObjectPtr<UProceduralMeshComponent>> ImportedTrainComponentsByInstanceId;
 
