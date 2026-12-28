@@ -633,8 +633,7 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
     // Wait until every texture referenced by the initial train snapshot has
     // been created as a valid Unreal texture. CreateTextureFromPixels also
     // applies queued daytime/nighttime material bindings before returning.
-    if (bInitialTrainSnapshotImported && IsValid(IpcActor) &&
-        !IpcActor->TrainObjectSnapshotJson.IsValid())
+    if (bInitialTrainSnapshotImported && IsValid(IpcActor))
     {
         int32 MissingUnrealTextures = 0;
         int32 FailedTextures = 0;
