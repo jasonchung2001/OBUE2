@@ -121,7 +121,7 @@ public:
                 {
                     const double StateRequestStartSeconds = FPlatformTime::Seconds();
                     FString StateResponse;
-                    if (!SendRequest("{\"type\":\"getTrainState\"}\n", StateResponse, 15.0))
+                    if (!SendRequest("{\"type\":\"getState\"}\n", StateResponse, 15.0))
                     {
                         if (!bStopRequested)
                         {
@@ -1047,35 +1047,7 @@ bool AOpenBVEIpcActor::ParseStateResponse(
         ResponseStatus
     );
 
-    if (bLogStateResponseDiagnostic)
-    {
-        const TSharedPtr<FJsonValue>* CameraValue = nullptr;
-        const bool bHasCameraField =
-            RootObject->Values.Find(TEXT("camera")) != nullptr;
-        FString CameraFieldType = TEXT("missing");
-        if (bHasCameraField && RootObject->Values[TEXT("camera")].IsValid())
-        {
-            switch (RootObject->Values[TEXT("camera")]->Type)
-            {
-            case EJson::Object: CameraFieldType = TEXT("object"); break;
-            case EJson::Null: CameraFieldType = TEXT("null"); break;
-            case EJson::Array: CameraFieldType = TEXT("array"); break;
-            default: CameraFieldType = TEXT("non-object"); break;
-            }
-        }
-
-        UE_LOG(
-            LogTemp,
-            Warning,
-            TEXT("[OpenBVE State IPC Diagnostic] Response=%d | Length=%d | Type=%s | Status=%s | CameraField=%s"),
-            StateResponseDiagnosticCount,
-            ResponseText.Len(),
-            *ResponseType,
-            *ResponseStatus,
-            *CameraFieldType);
-    }
-
-    if (ResponseType != TEXT("trainState")
+    if (ResponseType != TEXT("state")
         || ResponseStatus != TEXT("ok"))
     {
         if (bLogStateResponseDiagnostic)
@@ -1095,9 +1067,50 @@ bool AOpenBVEIpcActor::ParseStateResponse(
         return false;
     }
 
-    // The current OpenBVE IPC server returns train-state fields directly
-    // on the response object, with the camera nested under "camera".
-    const TSharedPtr<FJsonObject>& State = RootObject;
+    const TSharedPtr<FJsonObject>* StateObject = nullptr;
+    if (!RootObject->TryGetObjectField(TEXT("state"), StateObject)
+        || StateObject == nullptr
+        || !StateObject->IsValid())
+    {
+        if (bLogStateResponseDiagnostic)
+        {
+            UE_LOG(
+                LogTemp,
+                Warning,
+                TEXT("[OpenBVE State IPC Diagnostic] Missing or invalid nested state object | Raw=%s"),
+                *ResponseText.Left(600));
+        }
+        return false;
+    }
+
+    const TSharedPtr<FJsonObject>& State = *StateObject;
+
+    if (bLogStateResponseDiagnostic)
+    {
+        const bool bHasCameraField =
+            State->Values.Find(TEXT("camera")) != nullptr;
+        FString CameraFieldType = TEXT("missing");
+        if (bHasCameraField && State->Values[TEXT("camera")].IsValid())
+        {
+            switch (State->Values[TEXT("camera")]->Type)
+            {
+            case EJson::Object: CameraFieldType = TEXT("object"); break;
+            case EJson::Null: CameraFieldType = TEXT("null"); break;
+            case EJson::Array: CameraFieldType = TEXT("array"); break;
+            default: CameraFieldType = TEXT("non-object"); break;
+            }
+        }
+
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[OpenBVE State IPC Diagnostic] Response=%d | Length=%d | Type=%s | Status=%s | CameraField=%s"),
+            StateResponseDiagnosticCount,
+            ResponseText.Len(),
+            *ResponseType,
+            *ResponseStatus,
+            *CameraFieldType);
+    }
 
     // ============================================================
     // Parse OpenBVE camera state
