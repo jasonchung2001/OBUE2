@@ -121,7 +121,7 @@ public:
                 {
                     const double StateRequestStartSeconds = FPlatformTime::Seconds();
                     FString StateResponse;
-                    if (!SendRequest("{\\"type\\":\\"getState\\"}\\n", StateResponse, 15.0))
+                    if (!SendRequest("{\\"type\\":\\"getTrainState\\"}\\n", StateResponse, 15.0))
                     {
                         if (!bStopRequested)
                         {
@@ -642,7 +642,7 @@ private:
             struct FRequestStats { int32 Count = 0; double Ms = 0.0; int64 Bytes = 0; };
             const FString Name = UTF8_TO_TCHAR(Request);
             const TCHAR* Kinds[] = { TEXT("getStaticObjectSnapshot"), TEXT("getTrainObjectSnapshot"),
-                TEXT("getDynamicObjectSnapshot"), TEXT("getState"), TEXT("getTexture") };
+                TEXT("getDynamicObjectSnapshot"), TEXT("getTrainState"), TEXT("getTexture") };
             static FRequestStats Stats[5];
             static double LastReport = FPlatformTime::Seconds();
             const double Now = FPlatformTime::Seconds();
