@@ -56,6 +56,12 @@ namespace OpenBveApi.Objects
 		}
 		/// <summary>The animated rotation before the state's fixed orientation is applied</summary>
 		public Matrix4D AnimatedRotation;
+		/// <summary>The individual function-driven rotation matrices, before they are combined.</summary>
+		public Matrix4D AnimatedRotationX;
+		public Matrix4D AnimatedRotationY;
+		public Matrix4D AnimatedRotationZ;
+		/// <summary>The effective OpenBVE-space axis used by RotateXFunction.</summary>
+		public Vector3 AnimatedRotationXDirection;
 
 		/// <summary>Backing property holding the cached model matrix</summary>
 		private Matrix4D modelMatrix;
@@ -92,6 +98,10 @@ namespace OpenBveApi.Objects
 			_scale = Matrix4D.Identity;
 			_rotate = Matrix4D.Identity;
 			AnimatedRotation = Matrix4D.Identity;
+			AnimatedRotationX = Matrix4D.Identity;
+			AnimatedRotationY = Matrix4D.Identity;
+			AnimatedRotationZ = Matrix4D.Identity;
+			AnimatedRotationXDirection = new Vector3();
 			TextureTranslation = Matrix4D.Identity;
 			StartingDistance = 0.0f;
 			EndingDistance = 0.0f;
