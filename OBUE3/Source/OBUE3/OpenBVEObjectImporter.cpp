@@ -189,9 +189,9 @@ namespace
             }
         }
 
-        // An identity animated matrix means the object has no active animated
-        // rotation. Do not run the interior reversal or X/Z basis correction:
-        // those corrections would otherwise rotate an unanimated cab object.
+        // An identity animated matrix means there is no X-function rotation
+        // metadata to inspect. The caller will still use the converted
+        // ModelMatrix, unchanged.
         constexpr double AnimatedRotationTolerance = 1.0e-6;
         bool bHasAnimatedRotation = false;
         for (int32 Row = 0; Row < 3; ++Row)
@@ -219,14 +219,9 @@ namespace
             return false;
         }
 
-        // Keep the combined animated matrix for composition, but identify
-        // the X-function axis from its own component. Extracting an axis from
-        // the combined X*Y*Z matrix produces an unrelated diagonal axis.
-        const FMatrix ConvertedAnimated =
-            AxisConversion.GetTransposed() *
-            AnimatedSource *
-            AxisConversion;
-
+        // Identify the X-function axis from its own component.
+        // Extracting an axis from the combined X*Y*Z matrix would produce
+        // an unrelated diagonal axis.
         const TArray<TSharedPtr<FJsonValue>>* AnimatedXValues = nullptr;
         const bool bHasAnimatedXMatrix =
             Instance->TryGetArrayField(
@@ -327,9 +322,6 @@ namespace
         OutConvertedFixedMatrix = ConvertedFull;
         OutConvertedMatrix = ConvertedFull;
         return true;
-    }
-
-    static bool ReadNumberArrayValue        return true;
     }
 
     static bool ReadNumberArrayValue(
