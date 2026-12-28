@@ -610,6 +610,14 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
                     bActiveSnapshotIsTrain ? TEXT("train") : TEXT("scenery"),
                     ActiveSnapshotRevision);
 
+                // The train snapshot is selected only after any earlier scenery
+                // snapshot has completed. Resume car-state updates only after
+                // this first full train import has also finished.
+                if (bActiveSnapshotIsTrain && IsValid(IpcActor))
+                {
+                    IpcActor->SetInitialSnapshotLoadingComplete(true);
+                }
+
                 bSnapshotProcessingActive = false;
                 bActiveSnapshotIsTrain = false;
                 ActiveSnapshotRevision = INDEX_NONE;
@@ -745,6 +753,11 @@ void AOpenBVEObjectImporter::ResetImportedSession(const FString& NewSessionId)
     PreparedRequiredTextureIds.Reset();
 
     CachedSessionId = NewSessionId;
+
+    if (IsValid(IpcActor))
+    {
+        IpcActor->SetInitialSnapshotLoadingComplete(false);
+    }
 }
 
 void AOpenBVEObjectImporter::ImportSnapshot()
