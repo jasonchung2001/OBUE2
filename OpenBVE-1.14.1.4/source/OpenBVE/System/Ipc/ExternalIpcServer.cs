@@ -1874,6 +1874,7 @@ namespace OpenBve
 			
 
 			int instanceId = 0;
+			HashSet<int> includedMeshDefinitionIds = new HashSet<int>();
 
 			foreach (ObjectState state in states)
 			{
@@ -1897,6 +1898,13 @@ int meshId;
 				{
 					meshId = NextMeshId++;
 					MeshIds.Add(prototype, meshId);
+				}
+
+				// Mesh definitions belong in each snapshot payload, not only the
+				// first snapshot that encounters a prototype. This keeps snapshots
+				// independently importable if an earlier response was superseded.
+				if (includedMeshDefinitionIds.Add(meshId))
+				{
 					var mesh = prototype.Mesh;
 	var meshData = new StaticMeshData
 	                   {
@@ -1974,7 +1982,7 @@ Normal = new[] { faceVertex.Normal.X, faceVertex.Normal.Y, faceVertex.Normal.Z }
 					}
 				
 	result.MeshDefinitions.Add(meshData);
-	               }
+				}
 
 var matrix = state.ModelMatrix;
 				
