@@ -327,10 +327,11 @@ namespace
         // This is a 180-degree basis correction around Unreal Z.
         if (bOutRotatesAroundOpenBveX)
         {
-            for (int32 Column = 0; Column < 3; ++Column)
+            for (int32 Row = 0; Row < 3; ++Row)
             {
-                OutConvertedMatrix.M[0][Column] *= -1.0;
-                OutConvertedMatrix.M[1][Column] *= -1.0;
+                // Negate the Unreal X and Y components of each basis vector.
+                OutConvertedMatrix.M[Row][0] *= -1.0;
+                OutConvertedMatrix.M[Row][1] *= -1.0;
             }
         }
 
