@@ -1007,6 +1007,13 @@ bool AOpenBVEIpcActor::ParseStateResponse(
     const FString& ResponseText
 )
 {
+    // Keep diagnostics sparse because state responses arrive continuously.
+    static int32 StateResponseDiagnosticCount = 0;
+    ++StateResponseDiagnosticCount;
+    const bool bLogStateResponseDiagnostic =
+        StateResponseDiagnosticCount <= 3 ||
+        (StateResponseDiagnosticCount % 350) == 0;
+
     TSharedPtr<FJsonObject> RootObject;
 
     TSharedRef<TJsonReader<>> Reader =
@@ -1015,6 +1022,15 @@ bool AOpenBVEIpcActor::ParseStateResponse(
     if (!FJsonSerializer::Deserialize(Reader, RootObject)
         || !RootObject.IsValid())
     {
+        if (bLogStateResponseDiagnostic)
+        {
+            UE_LOG(
+                LogTemp,
+                Warning,
+                TEXT("[OpenBVE State IPC Diagnostic] JSON parse failed | ResponseLength=%d | Prefix=%s"),
+                ResponseText.Len(),
+                *ResponseText.Left(600));
+        }
         return false;
     }
 
@@ -1031,9 +1047,44 @@ bool AOpenBVEIpcActor::ParseStateResponse(
         ResponseStatus
     );
 
+    if (bLogStateResponseDiagnostic)
+    {
+        const TSharedPtr<FJsonValue>* CameraValue = nullptr;
+        const bool bHasCameraField =
+            RootObject->Values.Find(TEXT("camera")) != nullptr;
+        FString CameraFieldType = TEXT("missing");
+        if (bHasCameraField && RootObject->Values[TEXT("camera")].IsValid())
+        {
+            switch (RootObject->Values[TEXT("camera")]->Type)
+            {
+            case EJson::Object: CameraFieldType = TEXT("object"); break;
+            case EJson::Null: CameraFieldType = TEXT("null"); break;
+            case EJson::Array: CameraFieldType = TEXT("array"); break;
+            default: CameraFieldType = TEXT("non-object"); break;
+            }
+        }
+
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[OpenBVE State IPC Diagnostic] Response=%d | Length=%d | Type=%s | Status=%s | CameraField=%s"),
+            StateResponseDiagnosticCount,
+            ResponseText.Len(),
+            *ResponseType,
+            *ResponseStatus,
+            *CameraFieldType);
+    }
+
     if (ResponseType != TEXT("trainState")
         || ResponseStatus != TEXT("ok"))
     {
+        if (bLogStateResponseDiagnostic)
+        {
+            UE_LOG(
+                LogTemp,
+                Warning,
+                TEXT("[OpenBVE State IPC Diagnostic] Rejected response header | Expected type=trainState/status=ok"));
+        }
         return false;
     }
 
@@ -1118,11 +1169,13 @@ bool AOpenBVEIpcActor::ParseStateResponse(
     }
     else
     {
-        UE_LOG(
-            LogTemp,
-            Warning,
-            TEXT("[OpenBVE Camera] Camera data missing."));
-
+        if (bLogStateResponseDiagnostic)
+        {
+            UE_LOG(
+                LogTemp,
+                Warning,
+                TEXT("[OpenBVE State IPC Diagnostic] Camera field is missing, null, or not a JSON object."));
+        }
     }
 
     // ============================================================
