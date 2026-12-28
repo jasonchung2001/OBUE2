@@ -29,6 +29,7 @@ public:
     {
 #if PLATFORM_WINDOWS
         double LastSnapshotRequestTime = 0.0;
+        double LastStaticSnapshotRefreshTime = FPlatformTime::Seconds();
         double LastDynamicSnapshotRequestTime = 0.0;
         double LastStateRequestTime = 0.0;
         double LastTextureTelemetryTime = FPlatformTime::Seconds();
@@ -186,6 +187,29 @@ public:
                         }
                         break;
                     }
+                }
+
+                // Refresh visible static scenery as OpenBVE's camera/visibility window moves.
+                // Stable instance IDs let Unreal update existing components rather than duplicate them.
+                if (bInitialSnapshotLoadingComplete.load(std::memory_order_acquire) &&
+                    !bTrainSnapshotDeferred &&
+                    CurrentTime - LastStaticSnapshotRefreshTime >= 2.0)
+                {
+                    FString RefreshedStaticSnapshot;
+                    if (!SendRequest("{\\"type\\":\\"getStaticObjectSnapshot\\"}\\n",
+                        RefreshedStaticSnapshot, 120.0))
+                    {
+                        if (!bStopRequested)
+                        {
+                            UE_LOG(LogTemp, Warning,
+                                TEXT("[OpenBVE IPC] Static scenery refresh failed; reconnecting."));
+                            bReconnectRequested = true;
+                        }
+                        break;
+                    }
+                    StaticObjectSnapshotQueue.Enqueue(
+                        MakeShared<FString, ESPMode::ThreadSafe>(MoveTemp(RefreshedStaticSnapshot)));
+                    LastStaticSnapshotRefreshTime = FPlatformTime::Seconds();
                 }
 
                 // Poll dynamic scenery separately from the large static snapshot.
