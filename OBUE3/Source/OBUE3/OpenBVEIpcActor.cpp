@@ -24,6 +24,12 @@
 class FOpenBVEIpcWorker : public FRunnable
 {
 public:
+    // Set while a snapshot is waiting for the importer. Mesh definitions are
+    // sent only once, so an unread snapshot must never be overwritten.
+    std::atomic<bool> bStaticPending{ false };
+    std::atomic<bool> bTrainPending{ false };
+    std::atomic<bool> bDynamicPending{ false };
+
 
     virtual uint32 Run() override
     {
@@ -63,6 +69,7 @@ public:
                     TSharedPtr<FString, ESPMode::ThreadSafe> StaticSnapshotData =
                         MakeShared<FString, ESPMode::ThreadSafe>(MoveTemp(StaticSnapshotResponse));
                     StaticObjectSnapshotQueue.Enqueue(StaticSnapshotData);
+                    bStaticPending = true;
                     UE_LOG(LogTemp, Display,
                         TEXT("[OpenBVE IPC PERF] Static snapshot transfer: %.1f ms | %d characters"),
                         StaticSnapshotRequestMs, StaticSnapshotCharacters);
@@ -157,10 +164,11 @@ public:
                 const bool bTextureQueueHasPendingRequests =
                     TextureRequestsQueuedCount.load(std::memory_order_relaxed) > 0;
                 const bool bTrainSnapshotDeferred =
-                    TextureRequestsThisCycle > 0 || bTextureQueueHasPendingRequests;
+                    !bInitialSnapshotLoadingComplete.load(std::memory_order_acquire) &&
+                    (TextureRequestsThisCycle > 0 || bTextureQueueHasPendingRequests);
                 const double CurrentTime = FPlatformTime::Seconds();
 
-                if (!bTrainSnapshotDeferred && CurrentTime - LastSnapshotRequestTime >= 1.0)
+                if (!bTrainSnapshotDeferred && !bTrainPending && CurrentTime - LastSnapshotRequestTime >= 0.1)
                 {
                     FString TrainSnapshotResponse;
                     if (SendRequest(
@@ -172,6 +180,7 @@ public:
                         TSharedPtr<FString, ESPMode::ThreadSafe> TrainSnapshotData =
                             MakeShared<FString, ESPMode::ThreadSafe>(MoveTemp(TrainSnapshotResponse));
                         TrainObjectSnapshotQueue.Enqueue(TrainSnapshotData);
+                        bTrainPending = true;
                         UE_LOG(LogTemp, Display,
                             TEXT("[OpenBVE IPC] Train-object snapshot received (%d characters)."),
                             TrainSnapshotCharacters);
@@ -193,7 +202,7 @@ public:
                 // Stable instance IDs let Unreal update existing components rather than duplicate them.
                 if (bInitialSnapshotLoadingComplete.load(std::memory_order_acquire) &&
                     !bTrainSnapshotDeferred &&
-                    CurrentTime - LastStaticSnapshotRefreshTime >= 2.0)
+                    !bStaticPending && CurrentTime - LastStaticSnapshotRefreshTime >= 2.0)
                 {
                     FString RefreshedStaticSnapshot;
                     if (!SendRequest("{\"type\":\"getStaticObjectSnapshot\"}\n",
@@ -209,6 +218,7 @@ public:
                     }
                     StaticObjectSnapshotQueue.Enqueue(
                         MakeShared<FString, ESPMode::ThreadSafe>(MoveTemp(RefreshedStaticSnapshot)));
+                    bStaticPending = true;
                     LastStaticSnapshotRefreshTime = FPlatformTime::Seconds();
                 }
 
@@ -216,7 +226,7 @@ public:
                 // Defer while texture traffic is using the single IPC pipe.
                 if (bInitialSnapshotLoadingComplete.load(std::memory_order_acquire) &&
                     !bTrainSnapshotDeferred &&
-                    CurrentTime - LastDynamicSnapshotRequestTime >= 0.2)
+                    !bDynamicPending && CurrentTime - LastDynamicSnapshotRequestTime >= 0.1)
                 {
                     FString DynamicSnapshotResponse;
                     if (!SendRequest("{\"type\":\"getDynamicObjectSnapshot\"}\n",
@@ -232,6 +242,7 @@ public:
                     }
                     DynamicObjectSnapshotQueue.Enqueue(
                         MakeShared<FString, ESPMode::ThreadSafe>(MoveTemp(DynamicSnapshotResponse)));
+                    bDynamicPending = true;
                     LastDynamicSnapshotRequestTime = FPlatformTime::Seconds();
                 }
 
@@ -284,7 +295,7 @@ public:
                 if (!bStopRequested && !bReconnectRequested)
                 {
                     const float SleepSeconds =
-                        TextureRequestsThisCycle == MaxTextureRequestsPerCycle ? 0.005f : 0.05f;
+                        TextureRequestsThisCycle > 0 ? 0.001f : 0.005f;
                     FPlatformProcess::Sleep(SleepSeconds);
                 }
             }
@@ -548,7 +559,8 @@ private:
                     bTimedOut = true;
                     break;
                 }
-                FPlatformProcess::Sleep(0.001f);
+                // Yield only while a response is arriving; a timed sleep can be much longer than 1 ms.
+                FPlatformProcess::Sleep(Response.Num() > 0 ? 0.0f : 0.001f);
                 continue;
             }
 
@@ -637,29 +649,38 @@ private:
         }
 
 
-        uint32 Hash = 2166136261u;
-
-        int32 HashLength = Response.Num();
-
-        if (HashLength > 0 && Response[HashLength - 1] == '\r')
         {
-            --HashLength;
+            struct FRequestStats { int32 Count = 0; double Ms = 0.0; int64 Bytes = 0; };
+            const FString Name = UTF8_TO_TCHAR(Request);
+            const TCHAR* Kinds[] = { TEXT("getStaticObjectSnapshot"), TEXT("getTrainObjectSnapshot"),
+                TEXT("getDynamicObjectSnapshot"), TEXT("getState"), TEXT("getTexture") };
+            static FRequestStats Stats[5];
+            static double LastReport = FPlatformTime::Seconds();
+            const double Now = FPlatformTime::Seconds();
+            for (int32 i = 0; i < 5; ++i)
+            {
+                if (Name.Contains(Kinds[i]))
+                {
+                    ++Stats[i].Count;
+                    Stats[i].Ms += (Now - ResponseStartSeconds) * 1000.0;
+                    Stats[i].Bytes += Response.Num();
+                }
+            }
+            if (Now - LastReport >= 5.0)
+            {
+                for (int32 i = 0; i < 5; ++i)
+                {
+                    if (Stats[i].Count > 0)
+                    {
+                        UE_LOG(LogTemp, Display, TEXT("[OpenBVE IPC PERF] %s | %.1f per s | avg %.1f ms | avg %lld bytes"),
+                            Kinds[i], Stats[i].Count / (Now - LastReport), Stats[i].Ms / Stats[i].Count,
+                            Stats[i].Bytes / Stats[i].Count);
+                    }
+                    Stats[i] = FRequestStats();
+                }
+                LastReport = Now;
+            }
         }
-
-        for (int32 i = 0; i < HashLength; ++i)
-        {
-            Hash ^= static_cast<uint8>(Response[i]);
-            Hash *= 16777619u;
-        }
-
-        UE_LOG(
-            LogTemp,
-            Warning,
-            TEXT("[OBUE IPC HASH] Bytes=%d Hash=%08X"),
-            HashLength,
-            Hash
-        );
-
         Response.Add('\0');
 
         OutResponse = UTF8_TO_TCHAR(Response.GetData());
@@ -751,6 +772,11 @@ void AOpenBVEIpcActor::Tick(float DeltaTime)
     int32 SnapshotCharactersHandedOff = 0;
     int32 DynamicObjectSnapshotCharacters = 0;
 
+    // Read the flags before draining, so a set flag implies its data is queued.
+    const bool bStaticWasPending = Worker->bStaticPending;
+    const bool bTrainWasPending = Worker->bTrainPending;
+    const bool bDynamicWasPending = Worker->bDynamicPending;
+
     TSharedPtr<FString, ESPMode::ThreadSafe> SnapshotResponse;
     while (Worker->DequeueStaticObjectSnapshot(SnapshotResponse))
     {
@@ -780,6 +806,10 @@ void AOpenBVEIpcActor::Tick(float DeltaTime)
         ++TrainObjectSnapshotRevision;
         ++SnapshotHandoffs;
     }
+
+    if (bStaticWasPending && !StaticObjectSnapshotJson.IsValid()) { Worker->bStaticPending = false; }
+    if (bTrainWasPending && !TrainObjectSnapshotJson.IsValid()) { Worker->bTrainPending = false; }
+    if (bDynamicWasPending && !DynamicObjectSnapshotJson.IsValid()) { Worker->bDynamicPending = false; }
 
     if (DynamicObjectSnapshotCharacters > 0)
     {

@@ -2318,8 +2318,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                             bAnimatedMatrixFieldPresent
                             ? AnimatedMatrixValues->Num()
                             : 0;
-
-update correction                        UE_LOG(
+                        UE_LOG(
                             LogTemp,
                             Warning,
                             TEXT("[OpenBVE Interior Axis Target] Path=Update Instance=%d Mesh=%d TrainSnapshot=%d Interior=%d AnimatedMatrixField=%d AnimatedMatrixValues=%d MetadataRead=%d Failure=%s"),
@@ -4098,7 +4097,9 @@ update correction                        UE_LOG(
         const double TexturePixelSetupStartSeconds = FPlatformTime::Seconds();
 
         NewTexture->SRGB = true;
-        NewTexture->MipGenSettings = TMGS_NoMipmaps;
+
+        //NewTexture->MipGenSettings = TMGS_NoMipmaps;
+
         NewTexture->NeverStream = true;
 
         // Copy the RGBA pixel data into the texture's first mip level.
