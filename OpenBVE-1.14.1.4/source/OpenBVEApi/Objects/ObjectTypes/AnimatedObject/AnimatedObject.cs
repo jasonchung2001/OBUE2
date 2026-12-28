@@ -698,6 +698,9 @@ namespace OpenBveApi.Objects
 				internalObject.Rotate *= Matrix4D.CreateFromAxisAngle(new Vector3(RotateZDirection.X, RotateZDirection.Y, -RotateZDirection.Z), 2.0 * System.Math.PI - radianZ);
 			}
 
+			// Preserve function-driven rotation separately from the fixed object orientation.
+			internalObject.AnimatedRotation = internalObject.Rotate;
+
 			// scale
 			if (scaleX | scaleY | scaleZ)
 			{
