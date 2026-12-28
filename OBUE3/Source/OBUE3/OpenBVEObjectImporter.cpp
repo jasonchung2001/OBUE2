@@ -900,6 +900,7 @@ void AOpenBVEObjectImporter::ClearImportedObjects()
 
     LastProcessedSnapshotRevision = INDEX_NONE;
     LastProcessedTrainSnapshotRevision = INDEX_NONE;
+    LastProcessedDynamicSnapshotRevision = INDEX_NONE;
     bInitialTrainSnapshotImported = false;
     InitialTrainRequiredTextureIds.Reset();
 }
@@ -1482,7 +1483,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         LogTemp,
         Warning,
         TEXT("[OpenBVE Mesh ID Audit] Snapshot=%s | Revision=%d | CacheBefore=%d | IncomingDefinitions=%d | CacheAfter=%d | ReferencedUnique=%d | Matched=%d | Unmatched=%d | IncomingSample=[%s] | MissingMeshIdSample=[%s] | UnmatchedInstance:MeshSample=[%s]"),
-        bTrainSnapshot ? TEXT("TRAIN") : TEXT("SCENERY"),
+        bTrainSnapshot ? TEXT("TRAIN") : (bDynamicSnapshot ? TEXT("DYNAMIC") : TEXT("SCENERY")),
         SnapshotRevision,
         CachedMeshDefinitionCountBefore,
         IncomingMeshDefinitionIds.Num(),
@@ -1606,6 +1607,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
     // rescanning instances, and repeating diagnostic traversals every frame.
     if (bPreparedTextureWaitCacheValid &&
         bPreparedTextureWaitIsTrain == bTrainSnapshot &&
+        bPreparedTextureWaitIsDynamic == bDynamicSnapshot &&
         PreparedTextureWaitRevision == CurrentRevision)
     {
         int32 MissingCachedTextureCount = 0;
@@ -1707,6 +1709,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         // check readiness without repeating the expensive discovery scans.
         bPreparedTextureWaitCacheValid = true;
         bPreparedTextureWaitIsTrain = bTrainSnapshot;
+        bPreparedTextureWaitIsDynamic = bDynamicSnapshot;
         PreparedTextureWaitRevision = CurrentRevision;
         PreparedRequiredTextureIds = MoveTemp(RequiredTextureIds);
 
@@ -1862,6 +1865,30 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         if (bTrainSnapshot && bIsInterior)
         {
             ++InteriorInstancesInSnapshot;
+        }
+
+        // An animated object may switch its current state to a different prototype
+        // while retaining the same ObjectState identity. Rebuild its component
+        // when the mesh ID changes; a transform-only update would leave stale geometry.
+        if (bDynamicSnapshot)
+        {
+            if (int32* PreviousMeshId = DynamicInstanceMeshIds.Find(InstanceId))
+            {
+                if (*PreviousMeshId != static_cast<int32>(MeshIdNumber))
+                {
+                    if (TObjectPtr<UProceduralMeshComponent>* Old =
+                        TargetComponentsByInstanceId.Find(InstanceId))
+                    {
+                        if (IsValid(Old->Get()))
+                        {
+                            Old->Get()->DestroyComponent();
+                            TargetComponents.Remove(Old->Get());
+                        }
+                    }
+                    TargetComponentsByInstanceId.Remove(InstanceId);
+                    DynamicInstanceMeshIds.Remove(InstanceId);
+                }
+            }
         }
 
         if (TObjectPtr<UProceduralMeshComponent>* ExistingComponent =
@@ -3021,6 +3048,12 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         TargetComponentsByInstanceId.Add(
             static_cast<int32>(InstanceIdNumber),
             ProcMesh);
+        if (bDynamicSnapshot)
+        {
+            DynamicInstanceMeshIds.Add(
+                static_cast<int32>(InstanceIdNumber),
+                CurrentMeshId);
+        }
 
         ++DebugCreatedComponent;
         ++ImportedInstanceCount;
@@ -3042,7 +3075,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         LogTemp,
         Warning,
         TEXT("[OpenBVE DayNight Range] %s | Instances=%d | Min=%.1f | Max=%.1f"),
-        bTrainSnapshot ? TEXT("TRAIN") : TEXT("SCENERY"),
+        bTrainSnapshot ? TEXT("TRAIN") : (bDynamicSnapshot ? TEXT("DYNAMIC") : TEXT("SCENERY")),
         DayNightBlendInstanceCount,
         MinDayNightBlend,
         MaxDayNightBlend
@@ -3065,7 +3098,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         {
             UE_LOG(LogTemp, Warning,
                 TEXT("[OpenBVE Component Lifecycle] Removing stale instance | Snapshot=%s | Revision=%d | Instance=%d | Component=%s | Registered=%d"),
-                bTrainSnapshot ? TEXT("TRAIN") : TEXT("SCENERY"),
+                bTrainSnapshot ? TEXT("TRAIN") : (bDynamicSnapshot ? TEXT("DYNAMIC") : TEXT("SCENERY")),
                 SnapshotRevision,
                 InstanceId,
                 *Component->Get()->GetName(),
@@ -3074,6 +3107,11 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             if (bTrainSnapshot)
             {
                 ImportedTrainInteriorComponents.Remove(Component->Get());
+            }
+            if (bDynamicSnapshot)
+            {
+                DynamicInstanceMeshIds.Remove(InstanceId);
+                TargetComponents.Remove(Component->Get());
             }
         }
 
@@ -3106,6 +3144,10 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
     if (bTrainSnapshot)
     {
         LastProcessedTrainSnapshotRevision = SnapshotRevision;
+    }
+    else if (bDynamicSnapshot)
+    {
+        LastProcessedDynamicSnapshotRevision = SnapshotRevision;
     }
     else
     {
