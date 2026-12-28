@@ -1080,9 +1080,28 @@ bool AOpenBVEIpcActor::ParseStateResponse(
             TEXT("horizontalViewingAngle"),
             CameraState.HorizontalViewingAngle);
 
-        Camera->TryGetBoolField(
+        // Do not let a missing or malformed camera-mode field silently
+        // default to exterior mode. Camera transform and mode validity are
+        // independent because the importer uses the latter to hide the cab.
+        CameraState.bInteriorModeValid = Camera->TryGetBoolField(
             TEXT("isInterior"),
             CameraState.bIsInterior);
+
+        if (!CameraState.bInteriorModeValid)
+        {
+            UE_LOG(
+                LogTemp,
+                Warning,
+                TEXT("[OpenBVE Camera] Camera transform received, but isInterior is missing or invalid. Cab visibility will be preserved."));
+        }
+        else
+        {
+            UE_LOG(
+                LogTemp,
+                Verbose,
+                TEXT("[OpenBVE Camera] Interior mode parsed: %s"),
+                CameraState.bIsInterior ? TEXT("true") : TEXT("false"));
+        }
 
         CameraStateValid = true;
     }
