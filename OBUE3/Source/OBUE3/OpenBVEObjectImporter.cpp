@@ -1,6 +1,8 @@
 #include "OpenBVEObjectImporter.h"
 
 #include "OpenBVEIpcActor.h"
+#include "OpenBVECameraActor.h"
+#include "GameFramework/PlayerController.h"
 #include "ProceduralMeshComponent.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -550,15 +552,36 @@ AOpenBVEObjectImporter::AOpenBVEObjectImporter()
 void AOpenBVEObjectImporter::BeginPlay()
 {
     Super::BeginPlay();
-
-    
 }
 
 void AOpenBVEObjectImporter::Tick(float DeltaTime)
 {
-   
     const double ImporterTickStartSeconds = FPlatformTime::Seconds();
     Super::Tick(DeltaTime);
+
+    // Resolve the active camera from the player's view target. Retry until the
+    // camera actor has activated itself as the view target.
+    if (!IsValid(InteriorCameraActor))
+    {
+        if (UWorld* World = GetWorld())
+        {
+            if (APlayerController* PlayerController = World->GetFirstPlayerController())
+            {
+                InteriorCameraActor =
+                    Cast<AOpenBVECameraActor>(PlayerController->GetViewTarget());
+            }
+        }
+    }
+
+    // Run after the camera tick so its latest transform is applied before the
+    // attached cab components are evaluated for this frame.
+    if (IsValid(InteriorCameraActor) && !bInteriorCameraTickPrerequisiteAdded)
+    {
+        PrimaryActorTick.AddPrerequisite(
+            InteriorCameraActor,
+            InteriorCameraActor->PrimaryActorTick);
+        bInteriorCameraTickPrerequisiteAdded = true;
+    }
 
     // Low-frequency heartbeat to distinguish an inactive importer from a
     // snapshot-dispatch problem. Keep this outside all import/IPC gates.
@@ -575,21 +598,21 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
             IsValid(IpcActor) && IpcActor->StaticObjectSnapshotReceived ? TEXT("true") : TEXT("false"),
             IsValid(IpcActor) ? IpcActor->StaticObjectSnapshotRevision : INDEX_NONE,
             IsValid(IpcActor) && IpcActor->TrainObjectSnapshotReceived ? TEXT("true") : TEXT("false"),
+            IsValid(IpcActor) ? TEXT("true") : TEXT("false"),
             IsValid(IpcActor) ? IpcActor->TrainObjectSnapshotRevision : INDEX_NONE,
             bSnapshotProcessingActive ? TEXT("true") : TEXT("false"),
             bActiveSnapshotIsTrain ? TEXT("true") : TEXT("false"));
         LastImporterHeartbeatSeconds = ImporterNowSeconds;
     }
 
-    // Hide train exterior objects in interior camera modes.
-    // Show interior train objects only in interior camera modes,
-// and exterior train objects only in exterior camera modes.
+    // In interior mode, attach the cab components to the camera while preserving
+    // each component's current world transform. This makes the entire cab move
+    // rigidly with the camera without changing its existing placement.
     if (IsValid(IpcActor) && IpcActor->CameraStateValid)
     {
-        const bool bIsInteriorCamera =
-            IpcActor->CameraState.bIsInterior;
-
-        
+        const bool bIsInteriorCamera = IpcActor->CameraState.bIsInterior;
+        USceneComponent* CameraRoot =
+            IsValid(InteriorCameraActor) ? InteriorCameraActor->GetRootComponent() : nullptr;
 
         for (UProceduralMeshComponent* Component : ImportedTrainComponents)
         {
@@ -602,15 +625,50 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
                 ImportedTrainInteriorComponents.Contains(Component);
 
             const bool bShouldBeVisible =
-                bIsInteriorCamera
-                ? bIsInteriorComponent
-                : !bIsInteriorComponent;
+                bIsInteriorCamera ? bIsInteriorComponent : !bIsInteriorComponent;
 
-            // Avoid issuing redundant visibility changes every frame. These calls
-            // can enqueue render-state work even when the camera mode is unchanged.
+            if (bIsInteriorComponent && bIsInteriorCamera && IsValid(CameraRoot))
+            {
+                if (Component->GetAttachParent() != CameraRoot)
+                {
+                    const bool bAttached = Component->AttachToComponent(
+                        CameraRoot,
+                        FAttachmentTransformRules::KeepWorldTransform);
+                    if (bAttached)
+                    {
+                        UE_LOG(
+                            LogTemp,
+                            Display,
+                            TEXT("[OpenBVE Interior Follow] Attached cab component to camera | %s"),
+                            *Component->GetName());
+                    }
+                    else
+                    {
+                        UE_LOG(
+                            LogTemp,
+                            Warning,
+                            TEXT("[OpenBVE Interior Follow] Failed to attach cab component | %s"),
+                            *Component->GetName());
+                    }
+                }
+            }
+            else if (Component->GetAttachParent() == CameraRoot && IsValid(CameraRoot))
+            {
+                Component->DetachFromComponent(
+                    FDetachmentTransformRules::KeepWorldTransform);
+                UE_LOG(
+                    LogTemp,
+                    Display,
+                    TEXT("[OpenBVE Interior Follow] Detached cab component from camera | %s"),
+                    *Component->GetName());
+            }
+
+            // Avoid redundant visibility changes, which can enqueue render-state work.
             if (Component->IsVisible() != bShouldBeVisible)
             {
-                UE_LOG(LogTemp, Verbose,
+                UE_LOG(
+                    LogTemp,
+                    Verbose,
                     TEXT("[OpenBVE Component Lifecycle] Visibility change | %s | %s -> %s"),
                     *Component->GetName(),
                     Component->IsVisible() ? TEXT("visible") : TEXT("hidden"),
