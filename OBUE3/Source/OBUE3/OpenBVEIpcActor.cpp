@@ -33,7 +33,7 @@ public:
         double LastDynamicSnapshotRequestTime = 0.0;
         double LastStateRequestTime = 0.0;
         double LastTextureTelemetryTime = FPlatformTime::Seconds();
-        constexpr double StatePollIntervalSeconds = 0.5;
+        constexpr double StatePollIntervalSeconds = 0.05;
         int64 TotalTextureRequestsSent = 0;
         int64 TotalTextureResponseCharacters = 0;
         // Keep the worker and its queues alive across transient pipe failures.
