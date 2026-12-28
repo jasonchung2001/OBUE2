@@ -54,6 +54,8 @@ namespace OpenBveApi.Objects
 				updateModelMatrix = true;
 			}
 		}
+		/// <summary>The animated rotation before the state's fixed orientation is applied</summary>
+		public Matrix4D AnimatedRotation;
 
 		/// <summary>Backing property holding the cached model matrix</summary>
 		private Matrix4D modelMatrix;
@@ -89,6 +91,7 @@ namespace OpenBveApi.Objects
 			_translation = Matrix4D.Identity;
 			_scale = Matrix4D.Identity;
 			_rotate = Matrix4D.Identity;
+			AnimatedRotation = Matrix4D.Identity;
 			TextureTranslation = Matrix4D.Identity;
 			StartingDistance = 0.0f;
 			EndingDistance = 0.0f;
