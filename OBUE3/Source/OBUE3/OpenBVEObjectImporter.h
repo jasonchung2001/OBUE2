@@ -8,6 +8,7 @@
 
 class AOpenBVEIpcActor;
 class AOpenBVECameraActor;
+class AOpenBVETrainActor;
 class UProceduralMeshComponent;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
@@ -228,7 +229,11 @@ private:
     UPROPERTY(Transient)
     TArray<TObjectPtr<UProceduralMeshComponent>> ImportedTrainInteriorComponents;
 
-    // Interior cab components are attached to the active OpenBVE camera in interior mode.
+    // The train actor whose transform owns the cab's train-local placement.
+    UPROPERTY(Transient)
+    TObjectPtr<AOpenBVETrainActor> TrainActor = nullptr;
+
+    // Active OpenBVE camera, used only for interior visibility/state handling.
     UPROPERTY(Transient)
     TObjectPtr<AOpenBVECameraActor> InteriorCameraActor = nullptr;
     bool bInteriorCameraTickPrerequisiteAdded = false;
