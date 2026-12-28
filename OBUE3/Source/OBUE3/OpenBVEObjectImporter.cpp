@@ -627,40 +627,31 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
             const bool bShouldBeVisible =
                 bIsInteriorCamera ? bIsInteriorComponent : !bIsInteriorComponent;
 
-            if (bIsInteriorComponent && bIsInteriorCamera && IsValid(CameraRoot))
+            // Keep interior components attached even while hidden in exterior mode.
+            // This preserves their camera-relative placement when the user switches
+            // back into the cab after the camera has moved outside.
+            if (bIsInteriorComponent && IsValid(CameraRoot) &&
+                Component->GetAttachParent() != CameraRoot)
             {
-                if (Component->GetAttachParent() != CameraRoot)
+                const bool bAttached = Component->AttachToComponent(
+                    CameraRoot,
+                    FAttachmentTransformRules::KeepWorldTransform);
+                if (bAttached)
                 {
-                    const bool bAttached = Component->AttachToComponent(
-                        CameraRoot,
-                        FAttachmentTransformRules::KeepWorldTransform);
-                    if (bAttached)
-                    {
-                        UE_LOG(
-                            LogTemp,
-                            Display,
-                            TEXT("[OpenBVE Interior Follow] Attached cab component to camera | %s"),
-                            *Component->GetName());
-                    }
-                    else
-                    {
-                        UE_LOG(
-                            LogTemp,
-                            Warning,
-                            TEXT("[OpenBVE Interior Follow] Failed to attach cab component | %s"),
-                            *Component->GetName());
-                    }
+                    UE_LOG(
+                        LogTemp,
+                        Display,
+                        TEXT("[OpenBVE Interior Follow] Attached cab component to camera | %s"),
+                        *Component->GetName());
                 }
-            }
-            else if (Component->GetAttachParent() == CameraRoot && IsValid(CameraRoot))
-            {
-                Component->DetachFromComponent(
-                    FDetachmentTransformRules::KeepWorldTransform);
-                UE_LOG(
-                    LogTemp,
-                    Display,
-                    TEXT("[OpenBVE Interior Follow] Detached cab component from camera | %s"),
-                    *Component->GetName());
+                else
+                {
+                    UE_LOG(
+                        LogTemp,
+                        Warning,
+                        TEXT("[OpenBVE Interior Follow] Failed to attach cab component | %s"),
+                        *Component->GetName());
+                }
             }
 
             // Avoid redundant visibility changes, which can enqueue render-state work.
