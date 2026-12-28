@@ -192,7 +192,8 @@ public:
                 // to the pipe. Do not generate redundant car-state payloads while
                 // texture traffic is keeping the snapshot pipeline busy.
                 double StateRequestMs = 0.0;
-                if (!bTrainSnapshotDeferred &&
+                if (bInitialSnapshotLoadingComplete.load(std::memory_order_acquire) &&
+                    !bTrainSnapshotDeferred &&
                     CurrentTime - LastStateRequestTime >= StatePollIntervalSeconds)
                 {
                     const double StateRequestStartSeconds = FPlatformTime::Seconds();
@@ -259,6 +260,16 @@ public:
             TEXT("[OpenBVE IPC DEBUG] Worker Stop() called."));
 
         bStopRequested = true;
+    }
+
+    void SetInitialSnapshotLoadingComplete(bool bComplete)
+    {
+        bInitialSnapshotLoadingComplete.store(bComplete, std::memory_order_release);
+    }
+
+    bool IsInitialSnapshotLoadingComplete() const
+    {
+        return bInitialSnapshotLoadingComplete.load(std::memory_order_acquire);
     }
 
     void QueueGetTexture(
@@ -363,12 +374,14 @@ private:
             return false;
         }
 
-        UE_LOG(LogTemp, Display, TEXT("[OpenBVE IPC] Ping successful."));
+        bInitialSnapshotLoadingComplete.store(false, std::memory_order_release);
+        UE_LOG(LogTemp, Display, TEXT("[OpenBVE IPC] Ping successful; waiting for initial snapshot import before car-state polling."));
         return true;
     }
 #endif
 
     FThreadSafeBool bStopRequested = false;
+    std::atomic<bool> bInitialSnapshotLoadingComplete{ false };
 
     TQueue<FString, EQueueMode::Mpsc> CommandQueue;
 
@@ -661,7 +674,15 @@ void AOpenBVEIpcActor::Tick(float DeltaTime)
 
     if (!LatestStateResponse.IsEmpty())
     {
-        ParseStateResponse(LatestStateResponse);
+        if (Worker->IsInitialSnapshotLoadingComplete())
+        {
+            ParseStateResponse(LatestStateResponse);
+        }
+        else
+        {
+            UE_LOG(LogTemp, Verbose,
+                TEXT("[OpenBVE IPC] Discarded car-state response while initial snapshots are loading."));
+        }
     }
 
     if (SupersededStateResponses > 0)
@@ -780,6 +801,19 @@ void AOpenBVEIpcActor::RequestTexture(
     }
 
     Worker->QueueGetTexture(TextureId, bIncludePixels);
+}
+
+void AOpenBVEIpcActor::SetInitialSnapshotLoadingComplete(bool bComplete)
+{
+    if (Worker != nullptr)
+    {
+        Worker->SetInitialSnapshotLoadingComplete(bComplete);
+    }
+
+    UE_LOG(LogTemp, Display,
+        TEXT("[OpenBVE IPC] Initial snapshot loading %s; car-state polling %s."),
+        bComplete ? TEXT("completed") : TEXT("reset"),
+        bComplete ? TEXT("enabled") : TEXT("paused"));
 }
 
 bool AOpenBVEIpcActor::DequeueTextureResponse(FString& OutResponse)
