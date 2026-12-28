@@ -2135,6 +2135,17 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                             ConvertedMatrix = ReversedInteriorMatrix;
                             NegateUnrealXZBasis(ConvertedMatrix);
                         }
+
+                        UE_LOG(
+                            LogTemp,
+                            Warning,
+                            TEXT("[OpenBVE Interior Axis Target] Path=Update Instance=%d Mesh=%d TrainSnapshot=%d Interior=%d AnimatedMatrix=%d CorrectionApplied=%d"),
+                            InstanceId,
+                            static_cast<int32>(MeshIdNumber),
+                            bTrainSnapshot ? 1 : 0,
+                            bIsInterior ? 1 : 0,
+                            bApplyInteriorAnimatedAxisCorrection ? 1 : 0,
+                            bApplyInteriorAnimatedAxisCorrection ? 1 : 0);
                     }
 
                     FQuat ObjectRotation =
@@ -3055,11 +3066,12 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             UE_LOG(
                 LogTemp,
                 Warning,
-                TEXT("[OpenBVE Orientation Debug] Instance %d | "
+                TEXT("[OpenBVE Orientation Debug] Instance=%d Mesh=%d | "
                     "Row0: %.3f %.3f %.3f %.3f | "
                     "Row1: %.3f %.3f %.3f %.3f | "
                     "Row2: %.3f %.3f %.3f %.3f | "
                     "Row3: %.3f %.3f %.3f %.3f"),
+                static_cast<int32>(InstanceIdNumber),
                 static_cast<int32>(MeshIdNumber),
                 ModelMatrixValues[0],
                 ModelMatrixValues[1],
@@ -3178,6 +3190,17 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                 {
                     NegateUnrealXZBasis(InteriorRotationMatrix);
                 }
+
+                UE_LOG(
+                    LogTemp,
+                    Warning,
+                    TEXT("[OpenBVE Interior Axis Target] Path=Create Instance=%d Mesh=%d TrainSnapshot=%d Interior=%d AnimatedMatrix=%d CorrectionApplied=%d"),
+                    static_cast<int32>(InstanceIdNumber),
+                    static_cast<int32>(MeshIdNumber),
+                    bTrainSnapshot ? 1 : 0,
+                    bIsInterior ? 1 : 0,
+                    bHasAnimatedRotation ? 1 : 0,
+                    (bTrainSnapshot && bIsInterior && bHasAnimatedRotation) ? 1 : 0);
 
                 FQuat ObjectRotation =
                     FTransform(InteriorRotationMatrix).GetRotation();
