@@ -2289,7 +2289,19 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         bHasPosition = true;
                     }
 
-                    if (bHasPosition)
+                    // Once an interior component is camera-attached, its initial
+                    // camera-relative position is authoritative. OpenBVE's later
+                    // modelMatrix translation is world-space and must not be written
+                    // back as an independent component world position: doing so makes
+                    // the cab drift and its parts slide relative to one another.
+                    const bool bInteriorAttachedToCamera =
+                        bTrainSnapshot &&
+                        bIsInterior &&
+                        IsValid(InteriorCameraActor) &&
+                        Component->GetAttachParent() ==
+                            InteriorCameraActor->GetRootComponent();
+
+                    if (bHasPosition && !bInteriorAttachedToCamera)
                     {
                         Component->SetWorldLocation(
                             GetActorTransform().TransformPosition(
@@ -2390,8 +2402,29 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         ObjectRotation = ObjectRotator.Quaternion();
                     }
 
-                    Component->SetWorldRotation(
-                        GetActorQuat() * ObjectRotation);
+                    if (bInteriorAttachedToCamera)
+                    {
+                        // Only animated cab rotations should continue changing after
+                        // attachment. Keep the established OpenBVE-to-Unreal rotation
+                        // conversion, but express the result in camera-local space.
+                        // Static cab components retain their original relative rotation.
+                        if (bHasInteriorAnimationMetadata &&
+                            IsValid(InteriorCameraActor->GetRootComponent()))
+                        {
+                            const FQuat DesiredWorldRotation =
+                                GetActorQuat() * ObjectRotation;
+                            const FQuat CameraWorldRotation =
+                                InteriorCameraActor->GetRootComponent()->GetComponentQuat();
+                            Component->SetRelativeRotation(
+                                CameraWorldRotation.Inverse() *
+                                DesiredWorldRotation);
+                        }
+                    }
+                    else
+                    {
+                        Component->SetWorldRotation(
+                            GetActorQuat() * ObjectRotation);
+                    }
                 }
                 }
 
