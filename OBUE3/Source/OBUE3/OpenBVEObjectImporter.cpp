@@ -134,6 +134,18 @@ namespace
     {
         for (int32 Column = 0; Column < 3; ++Column)
         {
+            Matrix.M[0][Column] *= -1.0;
+            Matrix.M[1][Column] *= -1.0;
+        }
+    }
+
+    // Apply an additional 180-degree rotation around Unreal X.
+    // This negates the Unreal Y and Z basis rows while preserving X and
+    // translation.
+    static void RotateUnrealX180(FMatrix& Matrix)
+    {
+        for (int32 Column = 0; Column < 3; ++Column)
+        {
             Matrix.M[1][Column] *= -1.0;
             Matrix.M[2][Column] *= -1.0;
         }
@@ -2201,6 +2213,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                                 FTransform(ConvertedMatrix).GetRotation();
                             ConvertedMatrix = ReversedInteriorMatrix;
                             RotateUnrealZ180(ConvertedMatrix);
+                            RotateUnrealX180(ConvertedMatrix);
                             const FQuat LocalAxisCorrection(
                                 FVector::ForwardVector,
                                 PI);
@@ -3264,6 +3277,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                 if (bHasAnimatedRotation)
                 {
                     RotateUnrealZ180(InteriorRotationMatrix);
+                    RotateUnrealX180(InteriorRotationMatrix);
                 }
 
                 UE_LOG(
@@ -3291,7 +3305,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                     TEXT("[OpenBVE Interior Rotation] Instance=%d | AnimatedMatrix=%s | BasisCorrection=%s | Rotator=(P=%.2f,Y=%.2f,R=%.2f)"),
                     static_cast<int32>(InstanceIdNumber),
                     bHasAnimatedRotation ? TEXT("used") : TEXT("missing"),
-                    bHasAnimatedRotation ? TEXT("180-degree rotation around Unreal Z") : TEXT("none"),
+                    bHasAnimatedRotation ? TEXT("180-degree rotations around Unreal Z then Unreal X") : TEXT("none"),
                     DebugRotator.Pitch,
                     DebugRotator.Yaw,
                     DebugRotator.Roll);
