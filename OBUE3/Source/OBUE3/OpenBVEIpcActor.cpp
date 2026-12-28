@@ -1091,7 +1091,7 @@ bool AOpenBVEIpcActor::ParseStateResponse(
         {
             UE_LOG(
                 LogTemp,
-                Warning,
+                Verbose,
                 TEXT("[OpenBVE Camera] Camera transform received, but isInterior is missing or invalid. Cab visibility will be preserved."));
         }
         else
