@@ -145,6 +145,11 @@ private:
 class FOpenBVEIpcWorker : public FRunnable
 {
 public:
+    bool HasQueuedTextureRequests() const
+    {
+        return TextureRequestsQueuedCount.load(std::memory_order_relaxed) > 0;
+    }
+
     // Set while a snapshot is waiting for the importer. Mesh definitions are
     // sent only once, so an unread snapshot must never be overwritten.
     std::atomic<bool> bStaticPending{ false };
@@ -175,6 +180,19 @@ public:
             });
         TUniquePtr<FRunnableThread> DynamicThread(
             FRunnableThread::Create(&DynamicWorker, TEXT("OpenBVEDynamicWorker")));
+
+        FOpenBVEChannelWorker TrainWorker(bStopRequested,
+            L"\\\\.\\pipe\\OpenBVE.Unreal.Train", "{\"type\":\"getTrainObjectSnapshot\"}\n",
+            TEXT("getTrainObjectSnapshot"), 1.0 / 30.0,
+            [this]() { return bInitialSnapshotLoadingComplete.load(std::memory_order_acquire) && !bTrainPending; },
+            [this](FString&& Response)
+            {
+                bTrainPending = true;
+                TrainObjectSnapshotQueue.Enqueue(
+                    MakeShared<FString, ESPMode::ThreadSafe>(MoveTemp(Response)));
+            });
+        TUniquePtr<FRunnableThread> TrainThread(
+            FRunnableThread::Create(&TrainWorker, TEXT("OpenBVETrainWorker")));
 
         double LastTextureTelemetryTime = FPlatformTime::Seconds();
         int64 TotalTextureRequestsSent = 0;
@@ -263,15 +281,15 @@ public:
                 // prevent the newest available train state from being requested.
                 const double StateRequestMs = 0.0; // State now has its own pipe and thread.
 
-                // Service at most one texture request between state samples.
-                // This bounds queue-induced delay without changing texture retry handling.
-                constexpr int32 MaxTextureRequestsPerCycle = 1;
+                // State has its own pipe, so drain textures in batches of up to 0.25 s.
+                constexpr int32 MaxTextureRequestsPerCycle = 16;
                 int32 TextureRequestsThisCycle = 0;
                 int64 TextureResponseCharactersThisCycle = 0;
                 const double TextureBatchStartSeconds = FPlatformTime::Seconds();
                 FString TextureRequest;
 
                 while (TextureRequestsThisCycle < MaxTextureRequestsPerCycle &&
+                    FPlatformTime::Seconds() - TextureBatchStartSeconds < 0.25 &&
                     TextureRequestQueue.Dequeue(TextureRequest))
                 {
                     TextureRequestsQueuedCount.fetch_sub(1, std::memory_order_relaxed);
@@ -314,7 +332,9 @@ public:
                 const bool bTrainSnapshotDeferred =
                     TextureRequestsThisCycle > 0 || bTextureQueueHasPendingRequests;
 
-                if (!bTrainSnapshotDeferred && !bTrainPending &&
+                // Only the first load uses this pipe; TrainWorker takes over afterwards.
+                if (!bInitialSnapshotLoadingComplete.load(std::memory_order_acquire) &&
+                    !bTrainSnapshotDeferred && !bTrainPending &&
                     FPlatformTime::Seconds() - LastTrainRefresh >= 1.0 / 30.0)
                 {
                     FString TrainSnapshotResponse;
@@ -1034,6 +1054,11 @@ void AOpenBVEIpcActor::SetInitialSnapshotLoadingComplete(bool bComplete)
         TEXT("[OpenBVE IPC] Initial snapshot loading %s; car-state polling %s."),
         bComplete ? TEXT("completed") : TEXT("reset"),
         bComplete ? TEXT("enabled") : TEXT("paused"));
+}
+
+bool AOpenBVEIpcActor::HasQueuedTextureRequests() const
+{
+    return Worker && Worker->HasQueuedTextureRequests();
 }
 
 bool AOpenBVEIpcActor::DequeueTextureResponse(FString& OutResponse)

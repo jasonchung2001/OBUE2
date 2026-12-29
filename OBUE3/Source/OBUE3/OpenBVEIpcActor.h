@@ -223,6 +223,9 @@ public:
 
     bool DequeueTextureResponse(FString& OutResponse);
 
+    // True while texture requests are still waiting to be sent.
+    bool HasQueuedTextureRequests() const;
+
     // Called by the importer only after the handed-off snapshot revision is fully processed.
     void NotifySnapshotImportComplete(
         bool bTrainSnapshot,

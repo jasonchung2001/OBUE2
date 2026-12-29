@@ -246,6 +246,26 @@ private:
     TMap<int32, TObjectPtr<UProceduralMeshComponent>> ImportedDynamicComponentsByInstanceId;
     TMap<int32, int32> DynamicInstanceMeshIds;
     TMap<int32, int32> TrainInstanceMeshIds;
+
+    // One moving anchor per car; that car's parts are attached to it.
+    UPROPERTY(Transient)
+    TMap<int32, TObjectPtr<USceneComponent>> CarAnchors;
+
+    bool IsCarAnchor(const USceneComponent* Parent) const;
+
+    // Route light and background image.
+    void ApplyEnvironment(const TSharedPtr<FJsonObject>& Environment);
+
+    UPROPERTY(Transient)
+    TObjectPtr<UProceduralMeshComponent> BackgroundMesh = nullptr;
+
+    UPROPERTY(Transient)
+    TObjectPtr<UMaterialInstanceDynamic> BackgroundMaterial = nullptr;
+
+    UPROPERTY(Transient)
+    TObjectPtr<class ADirectionalLight> RouteLight = nullptr;
+
+    FString BackgroundKey;
     // UV offset already added to each component's vertices (TextureShiftX/YFunction).
     TMap<TWeakObjectPtr<UProceduralMeshComponent>, FVector2D> AppliedTextureShift;
 

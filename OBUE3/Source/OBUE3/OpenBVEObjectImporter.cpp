@@ -23,6 +23,9 @@
 #include "Async/Async.h"
 #include "Math/RotationMatrix.h"
 #include "Math/ScaleMatrix.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Components/LightComponent.h"
+#include "Engine/DirectionalLight.h"
 
 namespace
 {
@@ -558,10 +561,198 @@ void AOpenBVEObjectImporter::BeginPlay()
     Super::BeginPlay();
 }
 
+bool AOpenBVEObjectImporter::IsCarAnchor(const USceneComponent* Parent) const
+{
+    for (const auto& Pair : CarAnchors)
+    {
+        if (Pair.Value.Get() == Parent)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+void AOpenBVEObjectImporter::ApplyEnvironment(const TSharedPtr<FJsonObject>& Environment)
+{
+    const TArray<TSharedPtr<FJsonValue>>* Direction = nullptr;
+    const TArray<TSharedPtr<FJsonValue>>* Color = nullptr;
+    if (Environment->TryGetArrayField(TEXT("lightDirection"), Direction) && Direction->Num() == 3 &&
+        Environment->TryGetArrayField(TEXT("lightColor"), Color) && Color->Num() == 3)
+    {
+        if (!IsValid(RouteLight))
+        {
+            // Reuse the level's sun so there are not two.
+            TActorIterator<ADirectionalLight> Existing(GetWorld());
+            RouteLight = Existing ? *Existing : GetWorld()->SpawnActor<ADirectionalLight>();
+        }
+        const FVector ToSun = ConvertOpenBVENormal(FVector(
+            (*Direction)[0]->AsNumber(), (*Direction)[1]->AsNumber(), (*Direction)[2]->AsNumber()));
+        if (IsValid(RouteLight) && !ToSun.IsNearlyZero())
+        {
+            RouteLight->GetRootComponent()->SetMobility(EComponentMobility::Movable);
+            // A directional light shines along its forward axis, away from the sun.
+            RouteLight->SetActorRotation((-ToSun).Rotation());
+            RouteLight->GetLightComponent()->SetLightColor(FLinearColor(FColor(
+                static_cast<uint8>((*Color)[0]->AsNumber()),
+                static_cast<uint8>((*Color)[1]->AsNumber()),
+                static_cast<uint8>((*Color)[2]->AsNumber()))));
+        }
+    }
+
+    FString TextureId;
+    double Width = 0.0;
+    double Height = 0.0;
+    double Repetition = 0.0;
+    double Distance = 0.0;
+    bool bKeepAspect = false;
+    Environment->TryGetStringField(TEXT("backgroundTextureId"), TextureId);
+    Environment->TryGetNumberField(TEXT("backgroundWidth"), Width);
+    Environment->TryGetNumberField(TEXT("backgroundHeight"), Height);
+    Environment->TryGetNumberField(TEXT("backgroundRepetition"), Repetition);
+    Environment->TryGetNumberField(TEXT("backgroundDistance"), Distance);
+    Environment->TryGetBoolField(TEXT("backgroundKeepAspect"), bKeepAspect);
+
+    if (TextureId.IsEmpty() || Width <= 0.0 || Height <= 0.0 || Repetition <= 0.0 || Distance <= 0.0)
+    {
+        if (IsValid(BackgroundMesh))
+        {
+            BackgroundMesh->SetVisibility(false);
+        }
+        return;
+    }
+    if (!IsValid(UnlitMaterialTemplate))
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[OpenBVE Background] Assign UnlitMaterialTemplate to show the background."));
+        return;
+    }
+
+    if (!IsValid(BackgroundMesh))
+    {
+        BackgroundMesh = NewObject<UProceduralMeshComponent>(this);
+        BackgroundMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        BackgroundMesh->SetCastShadow(false);
+        BackgroundMesh->bVisibleInRayTracing = false;
+        BackgroundMesh->RegisterComponent();
+        BackgroundKey.Reset();
+    }
+    BackgroundMesh->SetVisibility(true);
+
+    const FString Key = FString::Printf(TEXT("%s|%f|%f|%d"), *TextureId, Repetition, Distance, bKeepAspect ? 1 : 0);
+    if (Key == BackgroundKey)
+    {
+        // Keep retrying until the texture arrives.
+        if (!CreatedTextures.Contains(TextureId))
+        {
+            RequestTextureWithRecovery(TextureId, false);
+        }
+        return;
+    }
+    BackgroundKey = Key;
+
+    // The same 32-sided cylinder as OpenBVE, scaled out to 5 km so that the
+    // scenery stays in front of it. The angles seen by the camera are unchanged.
+    const double Radius = 500000.0;
+    double Bottom = -0.125;
+    double Top = 0.375;
+    if (bKeepAspect)
+    {
+        const double ImageHeight = PI * Height / (Width * Repetition);
+        Bottom = -0.5 * ImageHeight;
+        Top = 1.5 * ImageHeight;
+    }
+
+    constexpr int32 Sides = 32;
+    TArray<FVector> Vertices;
+    TArray<FVector2D> UVs;
+    TArray<int32> Triangles;
+    auto Point = [this, Radius](double Angle, double Up, double Out)
+    {
+        return ConvertOpenBVENormal(FVector(Out * FMath::Cos(Angle), Up, Out * FMath::Sin(Angle))).GetSafeNormal() *
+            (Radius * FVector(Out, Up, 0.0).Size());
+    };
+    auto Add = [&Vertices, &UVs](const FVector& Position, double U, double V)
+    {
+        UVs.Add(FVector2D(U, V));
+        return Vertices.Add(Position);
+    };
+    auto Face = [&Triangles](int32 A, int32 B, int32 C)
+    {
+        // Both windings, so it is visible from inside.
+        Triangles.Append({ A, B, C, A, C, B });
+    };
+
+    const double Step = 2.0 * PI / Sides;
+    const double UStep = -Repetition / Sides;
+    double Angle = 2.61799387799149 - PI / Sides;
+    double U = 0.5 * Repetition / Sides;
+    for (int32 Side = 0; Side < Sides; ++Side, Angle += Step, U += UStep)
+    {
+        const int32 TopA = Add(Point(Angle, Top, 1.0), U, 0.005);
+        const int32 BottomA = Add(Point(Angle, Bottom, 1.0), U, 0.995);
+        const int32 BottomB = Add(Point(Angle + Step, Bottom, 1.0), U + UStep, 0.995);
+        const int32 TopB = Add(Point(Angle + Step, Top, 1.0), U + UStep, 0.005);
+        const int32 Zenith = Add(Point(0.0, Top, 0.0), U + 0.5 * UStep, 0.1);
+        const int32 Nadir = Add(Point(0.0, Bottom, 0.0), U + 0.5 * UStep, 0.9);
+        Face(TopA, BottomA, BottomB);
+        Face(TopA, BottomB, TopB);
+        Face(TopA, TopB, Zenith);
+        Face(Nadir, BottomB, BottomA);
+    }
+    BackgroundMesh->CreateMeshSection(0, Vertices, Triangles, TArray<FVector>(), UVs,
+        TArray<FColor>(), TArray<FProcMeshTangent>(), false);
+
+    BackgroundMaterial = UMaterialInstanceDynamic::Create(UnlitMaterialTemplate, this);
+    BackgroundMaterial->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor::White);
+    BackgroundMaterial->SetVectorParameterValue(TEXT("Color"), FLinearColor::White);
+    BackgroundMaterial->SetScalarParameterValue(TEXT("Opacity"), 1.0f);
+    BackgroundMesh->SetMaterial(0, BackgroundMaterial);
+
+    TObjectPtr<UTexture2D>* Texture = CreatedTextures.Find(TextureId);
+    if (Texture && IsValid(Texture->Get()))
+    {
+        BackgroundMaterial->SetTextureParameterValue(TextureParameterName, Texture->Get());
+    }
+    else
+    {
+        PendingTextureMaterials.FindOrAdd(TextureId).AddUnique(BackgroundMaterial);
+        RequestTextureWithRecovery(TextureId, false);
+    }
+}
+
 void AOpenBVEObjectImporter::Tick(float DeltaTime)
 {
     const double ImporterTickStartSeconds = FPlatformTime::Seconds();
     Super::Tick(DeltaTime);
+
+    // The background surrounds the viewer and never gets closer.
+    if (IsValid(BackgroundMesh))
+    {
+        const APlayerController* Player = GetWorld()->GetFirstPlayerController();
+        if (Player && Player->PlayerCameraManager)
+        {
+            BackgroundMesh->SetWorldLocation(Player->PlayerCameraManager->GetCameraLocation());
+        }
+    }
+
+    // Move each car's anchor to the latest state. Ticking after the IPC actor
+    // keeps the cars in the same frame as the camera.
+    if (IsValid(IpcActor))
+    {
+        AddTickPrerequisiteActor(IpcActor);
+        for (const FOpenBVECarState& Car : IpcActor->Cars)
+        {
+            TObjectPtr<USceneComponent>* Anchor = CarAnchors.Find(Car.Index);
+            const FVector Forward = ConvertOpenBVENormal(FVector(Car.DirectionX, Car.DirectionY, Car.DirectionZ));
+            const FVector Up = ConvertOpenBVENormal(FVector(Car.UpX, Car.UpY, Car.UpZ));
+            if (Anchor && IsValid(Anchor->Get()) && !Forward.IsNearlyZero() && !Up.IsNearlyZero())
+            {
+                (*Anchor)->SetWorldTransform(FTransform(
+                    FRotationMatrix::MakeFromXZ(Forward, Up).ToQuat(),
+                    ConvertOpenBVEPosition(FVector(Car.WorldX, Car.WorldY, Car.WorldZ))));
+            }
+        }
+    }
 
     // Resolve the train actor that consumes this IPC stream. Interior geometry
     // is parented to its root so it inherits train translation and rotation.
@@ -1004,6 +1195,10 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
 
     if (bImportAutomatically && IsValid(IpcActor))
     {
+        // Two passes, so a waiting cab snapshot cannot hold moving scenery and
+        // other trains back to a later frame.
+        for (int32 Pass = 0; Pass < 2; ++Pass)
+        {
         // Start a new snapshot only when no other snapshot is being processed.
         if (!bSnapshotProcessingActive)
         {
@@ -1123,6 +1318,13 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
                 ActiveSnapshotJson.Reset();
             }
         }
+
+        // Still waiting (e.g. for textures): try again next frame.
+        if (bSnapshotProcessingActive)
+        {
+            break;
+        }
+        }
     }
 
     // Do not resume car-state polling merely because train geometry was built.
@@ -1146,7 +1348,8 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
             }
         }
 
-        if (MissingUnrealTextures == 0)
+        // Textures that have permanently failed must not pause the train forever.
+        if (MissingUnrealTextures == FailedTextures)
         {
             UE_LOG(LogTemp, Display,
                 TEXT("[OpenBVE Train Textures] Initial train textures fully created and bound (%d textures). Enabling car-state polling."),
@@ -2124,10 +2327,12 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             TEXT("daytimeNighttimeBlend"),
             DaytimeNighttimeBlendValue);
 
-        const float NightBlend = FMath::Clamp(
-            static_cast<float>(DaytimeNighttimeBlendValue) / 255.0f,
-            0.0f,
-            1.0f);
+        const float NightBlend = bTrainSnapshot
+            ? FMath::Clamp(
+                static_cast<float>(DaytimeNighttimeBlendValue) / 255.0f,
+                0.0f,
+                1.0f)
+            : 0.0f;
 
 
         if (bTrainSnapshot && bIsInterior)
@@ -2171,19 +2376,22 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             if (IsValid(ExistingComponent->Get()))
             {
                 UProceduralMeshComponent* Component = ExistingComponent->Get();
-                for (int32 MaterialIndex = 0;
-                    MaterialIndex < Component->GetNumMaterials();
-                    ++MaterialIndex)
+                if (bTrainSnapshot)
                 {
-                    UMaterialInstanceDynamic* ComponentMID =
-                        Cast<UMaterialInstanceDynamic>(
-                            Component->GetMaterial(MaterialIndex));
-
-                    if (ComponentMID)
+                    for (int32 MaterialIndex = 0;
+                        MaterialIndex < Component->GetNumMaterials();
+                        ++MaterialIndex)
                     {
-                        ComponentMID->SetScalarParameterValue(
-                            TEXT("OpenBVENightBlend"),
-                            NightBlend);
+                        UMaterialInstanceDynamic* ComponentMID =
+                            Cast<UMaterialInstanceDynamic>(
+                                Component->GetMaterial(MaterialIndex));
+
+                        if (ComponentMID)
+                        {
+                            ComponentMID->SetScalarParameterValue(
+                                TEXT("OpenBVENightBlend"),
+                                NightBlend);
+                        }
                     }
                 }
                 // Update the existing component's position from the latest snapshot.
@@ -2246,7 +2454,8 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                     if (bTrainSnapshot && bIsInterior && IsValid(TrainActor) &&
                         IsValid(TrainActor->GetRootComponent()))
                     {
-                        if (Component->GetAttachParent() != TrainActor->GetRootComponent())
+                        if (Component->GetAttachParent() != TrainActor->GetRootComponent() &&
+                            !IsCarAnchor(Component->GetAttachParent()))
                         {
                             Component->AttachToComponent(
                                 TrainActor->GetRootComponent(),
@@ -2677,6 +2886,8 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         ProcMesh->SetMobility(EComponentMobility::Movable);
         ProcMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         ProcMesh->bUseAsyncCooking = false;
+        // Thousands of sections on a large train crashed the ray tracing renderer.
+        ProcMesh->bVisibleInRayTracing = false;
         ProcMesh->RegisterComponent();
         ComponentCreationSeconds +=
             FPlatformTime::Seconds() - ComponentCreationStartSeconds;
@@ -3000,10 +3211,8 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                 }
 
                 if (MID && bNeedsMaterialSetup)
+                
                 {
-                    MID->SetScalarParameterValue(
-                        TEXT("OpenBVENightBlend"),
-                        NightBlend);
                     MID->SetVectorParameterValue(TEXT("BaseColor"), Color);
                     MID->SetVectorParameterValue(TEXT("Color"), Color);
                     MID->SetScalarParameterValue(
@@ -3085,9 +3294,9 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                             }
                         }
 
-                        // Any face without a nighttime texture uses its
-                        // daytime texture for both sides of the night blend.
-                        if (NighttimeTextureId.IsEmpty() &&
+                        // A train face without a nighttime texture must use
+                        // its daytime texture for both sides of the night blend.
+                        if (bTrainSnapshot &&
                             !DaytimeTextureId.IsEmpty())
                         {
                             TObjectPtr<UTexture2D>* DayTexture =
@@ -3100,7 +3309,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                                     DayTexture->Get());
                                 UE_LOG(
                                     LogTemp,
-                                    Display,
+                                    Verbose,
                                     TEXT("[OpenBVE Materials] Applied daytime texture %s as nighttime fallback immediately."),
                                     *DaytimeTextureId);
                             }
@@ -3201,41 +3410,6 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                                 TEXT("EmissiveColor"),
                                 ComponentEmissiveColor);
 
-                            UE_LOG(LogTemp, Warning,
-                                TEXT("[OpenBVE Lighting Check] Mesh=%d Material=%d Color=(%.3f,%.3f,%.3f,%.3f) Emissive=(%.3f,%.3f,%.3f) IsEmissive=%s Template=%s"),
-                                CurrentMeshId,
-                                MaterialIndex,
-                                Color.R, Color.G, Color.B, Color.A,
-                                ComponentEmissiveColor.R, ComponentEmissiveColor.G, ComponentEmissiveColor.B,
-                                bIsEmissive ? TEXT("true") : TEXT("false"),
-                                SelectedMaterialTemplate);
-
-                            UTexture* DebugSceneryTexture = nullptr;
-
-                            const bool bDebugHasTexture =
-                                MID != nullptr &&
-                                MID->GetTextureParameterValue(
-                                    FName(TEXT("OpenBVETexture")),
-                                    DebugSceneryTexture
-                                );
-
-                            UTexture2D* DebugSceneryTexture2D =
-                                Cast<UTexture2D>(DebugSceneryTexture);
-
-                            UE_LOG(LogTemp, Warning,
-                                TEXT("[OpenBVE Scenery Texture Check] Mesh=%d Material=%d MID=%s HasParameter=%s Texture=%s SRGB=%s Compression=%d"),
-                                CurrentMeshId,
-                                MaterialIndex,
-                                *GetNameSafe(MID),
-                                bDebugHasTexture ? TEXT("true") : TEXT("false"),
-                                * GetNameSafe(DebugSceneryTexture),
-                                DebugSceneryTexture2D&& DebugSceneryTexture2D->SRGB
-                                ? TEXT("true") : TEXT("false"),
-                                DebugSceneryTexture2D
-                                ? static_cast<int32>(DebugSceneryTexture2D->CompressionSettings)
-                                : -1
-                            );
-
                             // Apply textures that are already available, or register
                             // this component MID for the asynchronous texture arrival.
                             if (!DaytimeTextureId.IsEmpty())
@@ -3258,7 +3432,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
                                 // If there is no night texture, mirror the daytime
                                 // texture into the night slot, including deferred loads.
-                                if (NighttimeTextureId.IsEmpty())
+                                if (bTrainSnapshot)
                                 {
                                     TObjectPtr<UTexture2D>* DayTexture =
                                         CreatedTextures.Find(DaytimeTextureId);
@@ -3311,87 +3485,11 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         else
                         {
                             ProcMesh->SetMaterial(MaterialIndex, MID);
-
-                            UE_LOG(LogTemp, Warning,
-                                TEXT("[OpenBVE Material Check] Mesh=%d Material=%d MID=%s Parent=%s DayBlend=%.3f Assigned=%s"),
-                                CurrentMeshId,
-                                MaterialIndex,
-                                *GetNameSafe(MID),
-                                *GetNameSafe(MID ? MID->Parent : nullptr),
-                                NightBlend,
-                                *GetNameSafe(ProcMesh->GetMaterial(MaterialIndex)));
-
-                            UE_LOG(
-                                LogTemp,
-                                Warning,
-                                TEXT("[OpenBVE Shadow Check] Mesh=%d CastShadow=%s Dynamic=%s Static=%s Mobility=%d"),
-                                CurrentMeshId,
-                                ProcMesh->CastShadow ? TEXT("true") : TEXT("false"),
-                                ProcMesh->bCastDynamicShadow ? TEXT("true") : TEXT("false"),
-                                ProcMesh->bCastStaticShadow ? TEXT("true") : TEXT("false"),
-                                static_cast<int32>(ProcMesh->GetMobility()));
-
-                            UTexture* DebugSceneryTexture = nullptr;
-
-                            const bool bDebugHasTexture =
-                                MID != nullptr &&
-                                MID->GetTextureParameterValue(
-                                    FName(TEXT("OpenBVETexture")),
-                                    DebugSceneryTexture
-                                );
-
-                            UTexture2D* DebugSceneryTexture2D =
-                                Cast<UTexture2D>(DebugSceneryTexture);
-
-                            UE_LOG(LogTemp, Warning,
-                                TEXT("[OpenBVE Scenery Texture Check] Mesh=%d Material=%d MID=%s HasParameter=%s Texture=%s SRGB=%s Compression=%d"),
-                                CurrentMeshId,
-                                MaterialIndex,
-                                *GetNameSafe(MID),
-                                bDebugHasTexture ? TEXT("true") : TEXT("false"),
-                                * GetNameSafe(DebugSceneryTexture),
-                                DebugSceneryTexture2D&& DebugSceneryTexture2D->SRGB
-                                ? TEXT("true") : TEXT("false"),
-                                DebugSceneryTexture2D
-                                ? static_cast<int32>(DebugSceneryTexture2D->CompressionSettings)
-                                : -1
-                            );
                         }
                     }
                     else
                     {
-                        // Static scenery uses the cached MID directly. Keep its
-                        // runtime material diagnostics here (the train-only
-                        // ComponentMID diagnostics above do not execute for scenery).
                         ProcMesh->SetMaterial(MaterialIndex, MID);
-
-                        UTexture* SceneryTexture = nullptr;
-                        const bool bHasSceneryTexture =
-                            MID->GetTextureParameterValue(
-                                FName(TEXT("OpenBVETexture")),
-                                SceneryTexture);
-
-                        UTexture2D* SceneryTexture2D =
-                            Cast<UTexture2D>(SceneryTexture);
-
-                        UE_LOG(
-                            LogTemp,
-                            Warning,
-                            TEXT("[OpenBVE Scenery Material Runtime Check] Mesh=%d Material=%d MID=%s Parent=%s Assigned=%s TextureParameterFound=%s Texture=%s SRGB=%s MaterialColor=(%.3f,%.3f,%.3f,%.3f) NightBlend=%.3f"),
-                            CurrentMeshId,
-                            MaterialIndex,
-                            *GetNameSafe(MID),
-                            *GetNameSafe(MID->Parent),
-                            *GetNameSafe(ProcMesh->GetMaterial(MaterialIndex)),
-                            bHasSceneryTexture ? TEXT("true") : TEXT("false"),
-                            *GetNameSafe(SceneryTexture),
-                            SceneryTexture2D && SceneryTexture2D->SRGB
-                                ? TEXT("true") : TEXT("false"),
-                            Color.R,
-                            Color.G,
-                            Color.B,
-                            Color.A,
-                            NightBlend);
                     }
                 }
             }
@@ -3687,6 +3785,9 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
     // Cab parts placed by this snapshot; unchanged static parts keep their offset.
     TArray<UProceduralMeshComponent*> PlacedCabParts;
+    // Every train part placed by this snapshot, exterior included.
+    TArray<UProceduralMeshComponent*> PlacedTrainParts;
+    TMap<UProceduralMeshComponent*, int32> PartCar;
 
     // Place every train part with OpenBVE's full ModelMatrix (scale, animation,
     // the part's own offset, car orientation and position), as its renderer does.
@@ -3732,6 +3833,12 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             World.SetOrigin(ConvertOpenBVEPosition(FVector(
                 (*M)[12]->AsNumber(), (*M)[13]->AsNumber(), -(*M)[14]->AsNumber())));
             (*Found)->SetWorldTransform(FTransform(World));
+            PlacedTrainParts.Add(Found->Get());
+            double CarIndex = -1.0;
+            if ((*Item)->TryGetNumberField(TEXT("carIndex"), CarIndex) && CarIndex >= 0.0)
+            {
+                PartCar.Add(Found->Get(), static_cast<int32>(CarIndex));
+            }
             if (ImportedTrainInteriorComponents.Contains(Found->Get()))
             {
                 PlacedCabParts.Add(Found->Get());
@@ -3795,14 +3902,64 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                 ConvertOpenBVENormal(ReadVector(6))).ToQuat(),
             ConvertOpenBVEPosition(ReadVector(0)));
 
-        for (UProceduralMeshComponent* Component : PlacedCabParts)
+        // Attach exterior parts too, so they move with the train on every state
+        // update instead of only when the next train snapshot arrives.
+        USceneComponent* TrainRoot = TrainActor->GetRootComponent();
+
+        // Where each car was when the snapshot was built.
+        TMap<int32, FTransform> CarsAtSnapshot;
+        const TArray<TSharedPtr<FJsonValue>>* CarData = nullptr;
+        if (Snapshot->TryGetArrayField(TEXT("carTransforms"), CarData))
         {
-            if (IsValid(Component) && Component->GetAttachParent() == TrainActor->GetRootComponent())
+            auto Read = [CarData](int32 First)
             {
-                Component->SetRelativeTransform(
-                    Component->GetComponentTransform().GetRelativeTransform(TrainAtSnapshot));
+                return FVector((*CarData)[First]->AsNumber(), (*CarData)[First + 1]->AsNumber(), (*CarData)[First + 2]->AsNumber());
+            };
+            for (int32 First = 0; First + 9 < CarData->Num(); First += 10)
+            {
+                const int32 Index = static_cast<int32>((*CarData)[First]->AsNumber());
+                const FTransform AtSnapshot(
+                    FRotationMatrix::MakeFromXZ(
+                        ConvertOpenBVENormal(Read(First + 4)),
+                        ConvertOpenBVENormal(Read(First + 7))).ToQuat(),
+                    ConvertOpenBVEPosition(Read(First + 1)));
+                CarsAtSnapshot.Add(Index, AtSnapshot);
+
+                if (!IsValid(CarAnchors.FindRef(Index)))
+                {
+                    USceneComponent* Anchor = NewObject<USceneComponent>(this);
+                    Anchor->SetMobility(EComponentMobility::Movable);
+                    Anchor->RegisterComponent();
+                    Anchor->SetWorldTransform(AtSnapshot);
+                    CarAnchors.Add(Index, Anchor);
+                }
             }
         }
+        for (UProceduralMeshComponent* Component : PlacedTrainParts)
+        {
+            const bool bHeldByCamera = IsValid(Component) && IsValid(InteriorCameraActor) &&
+                Component->GetAttachParent() == InteriorCameraActor->GetRootComponent();
+            if (IsValid(Component) && !bHeldByCamera)
+            {
+                // Offset from this part's own car; fall back to the train as a whole.
+                const int32 Car = PartCar.Contains(Component) ? PartCar[Component] : INDEX_NONE;
+                const FTransform* CarAtSnapshot = CarsAtSnapshot.Find(Car);
+                USceneComponent* Parent = CarAtSnapshot ? CarAnchors.FindRef(Car).Get() : TrainRoot;
+                const FTransform Relative = Component->GetComponentTransform().GetRelativeTransform(
+                    CarAtSnapshot ? *CarAtSnapshot : TrainAtSnapshot);
+                if (Component->GetAttachParent() != Parent)
+                {
+                    Component->AttachToComponent(Parent, FAttachmentTransformRules::KeepWorldTransform);
+                }
+                Component->SetRelativeTransform(Relative);
+            }
+        }
+    }
+
+    const TSharedPtr<FJsonObject>* Environment = nullptr;
+    if (Snapshot->TryGetObjectField(TEXT("environment"), Environment))
+    {
+        ApplyEnvironment(*Environment);
     }
 
     // Unchanged parts are left out of instances; they are still alive if listed here.
@@ -4036,8 +4193,16 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             bIncludePixels || TextureRequestsRequirePixels.Contains(TextureId);
 
         const double NowSeconds = FPlatformTime::Seconds();
-        if (const double* LastSent = TextureRequestLastSentSeconds.Find(TextureId))
+        if (double* LastSent = TextureRequestLastSentSeconds.Find(TextureId))
         {
+            // A request still waiting in the queue has not timed out; start
+            // its clock once the queue has drained.
+            if (IpcActor->HasQueuedTextureRequests())
+            {
+                *LastSent = NowSeconds;
+                return;
+            }
+
             const double ElapsedSeconds = NowSeconds - *LastSent;
             if (ElapsedSeconds < TextureRequestTimeoutSeconds)
             {
@@ -4428,55 +4593,6 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             return nullptr;
         }
 
-        // Temporary brightness diagnostic for the scenery texture under investigation.
-        // Values are measured from decoded RGBA bytes before Unreal texture upload.
-        if (TextureId == TEXT("texture_dc0d821574d94c1e9fb6ce9326004466_0"))
-        {
-            int32 MinR = 255, MinG = 255, MinB = 255;
-            int32 MaxR = 0, MaxG = 0, MaxB = 0;
-            int64 SumR = 0, SumG = 0, SumB = 0;
-            int64 PixelCount = 0;
-
-            for (int32 PixelIndex = 0; PixelIndex + 3 < Pixels.RGBA.Num(); PixelIndex += 4)
-            {
-                const int32 R = Pixels.RGBA[PixelIndex + 0];
-                const int32 G = Pixels.RGBA[PixelIndex + 1];
-                const int32 B = Pixels.RGBA[PixelIndex + 2];
-
-                MinR = FMath::Min(MinR, R);
-                MinG = FMath::Min(MinG, G);
-                MinB = FMath::Min(MinB, B);
-                MaxR = FMath::Max(MaxR, R);
-                MaxG = FMath::Max(MaxG, G);
-                MaxB = FMath::Max(MaxB, B);
-
-                SumR += R;
-                SumG += G;
-                SumB += B;
-                ++PixelCount;
-            }
-
-            if (PixelCount > 0)
-            {
-                UE_LOG(
-                    LogTemp,
-                    Warning,
-                    TEXT("[OpenBVE Texture RGB Diagnostic] Texture=%s Size=%dx%d Pixels=%lld | Min=(%d,%d,%d) Max=(%d,%d,%d) Average=(%.2f,%.2f,%.2f) NormalizedAverage=(%.4f,%.4f,%.4f)"),
-                    *TextureId,
-                    Pixels.Width,
-                    Pixels.Height,
-                    PixelCount,
-                    MinR, MinG, MinB,
-                    MaxR, MaxG, MaxB,
-                    static_cast<double>(SumR) / PixelCount,
-                    static_cast<double>(SumG) / PixelCount,
-                    static_cast<double>(SumB) / PixelCount,
-                    static_cast<double>(SumR) / (PixelCount * 255.0),
-                    static_cast<double>(SumG) / (PixelCount * 255.0),
-                    static_cast<double>(SumB) / (PixelCount * 255.0));
-            }
-        }
-
         // Reuse an existing Unreal texture if available.
         if (TObjectPtr<UTexture2D>* Existing =
             CreatedTextures.Find(TextureId))
@@ -4680,7 +4796,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
             UE_LOG(
                 LogTemp,
-                Display,
+                Verbose,
                 TEXT("[OpenBVE Materials] Applied daytime fallback as nighttime texture %s to %d materials."),
                 *TextureId,
                 AppliedFallbackCount);
