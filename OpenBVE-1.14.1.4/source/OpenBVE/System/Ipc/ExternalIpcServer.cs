@@ -1577,8 +1577,13 @@ namespace OpenBve
 			[DataMember(Name = "backgroundDistance")] public double BackgroundDistance { get; set; }
 		}
 
-		// The route's .Brightness points in track order, rebuilt when the route changes.
+		// Cache the route's .Brightness points in track order. The route element
+		// collection can be populated after it is first created, so track both the
+		// route identity and the number of brightness events as cache invalidators.
 		private static object brightnessSource;
+		private static object brightnessRoute;
+		private static int brightnessElementCount = -1;
+		private static int brightnessEventCount = -1;
 		private static readonly List<KeyValuePair<double, RouteManager2.Events.BrightnessChangeEvent>> BrightnessPoints =
 			new List<KeyValuePair<double, RouteManager2.Events.BrightnessChangeEvent>>();
 
@@ -1598,13 +1603,34 @@ namespace OpenBve
 				return null;
 			}
 
-			if (!ReferenceEquals(brightnessSource, elements))
+			// Count current brightness events on every call. This catches route
+			// loading that appends or populates events without replacing Elements.
+			int currentEventCount = 0;
+			foreach (var element in elements)
 			{
+				if (element?.Events != null)
+				{
+					currentEventCount += element.Events.OfType<RouteManager2.Events.BrightnessChangeEvent>().Count();
+				}
+			}
+
+			bool rebuildCache =
+				!ReferenceEquals(brightnessRoute, route) ||
+				!ReferenceEquals(brightnessSource, elements) ||
+				brightnessElementCount != elements.Count ||
+				brightnessEventCount != currentEventCount;
+
+			if (rebuildCache)
+			{
+				brightnessRoute = route;
 				brightnessSource = elements;
+				brightnessElementCount = elements.Count;
+				brightnessEventCount = currentEventCount;
 				BrightnessPoints.Clear();
+
 				foreach (var element in elements)
 				{
-					if (element.Events == null)
+					if (element?.Events == null)
 					{
 						continue;
 					}
@@ -1627,7 +1653,7 @@ namespace OpenBve
 			// Same camera position as the renderer uses for visibility.
 			double position = renderer.CameraTrackFollower.TrackPosition + renderer.Camera.Alignment.Position.Z;
 
-			// Find the first point beyond the camera.
+			// Find the last brightness event at or before the camera position.
 			int low = 0;
 			int high = BrightnessPoints.Count;
 			while (low < high)
@@ -1658,7 +1684,7 @@ namespace OpenBve
 			return last.Value.CurrentBrightness * (1.0 - t) + last.Value.NextBrightness * t;
 		}
 
-		private static EnvironmentData BuildEnvironment()
+				private static EnvironmentData BuildEnvironment()
 		{
 			var route = Program.CurrentRoute;
 			if (route == null)
