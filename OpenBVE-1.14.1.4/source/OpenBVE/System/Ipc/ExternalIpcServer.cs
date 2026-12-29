@@ -386,6 +386,13 @@ namespace OpenBve
 			[DataMember(Name = "activeInstanceIds", EmitDefaultValue = false)]
 			public List<int> ActiveInstanceIds { get; set; }
 
+			/// <summary>Route lighting and background; sent with scenery snapshots only.</summary>
+			[DataMember(Name = "environment", EmitDefaultValue = false)]
+			public EnvironmentData Environment { get; set; }
+
+			[DataMember(Name = "carTransforms", EmitDefaultValue = false)]
+			public double[] CarTransforms { get; set; }
+
 			[DataMember(Name = "referenceTransform", EmitDefaultValue = false)]
 			public double[] ReferenceTransform { get; set; }
 
@@ -528,6 +535,9 @@ namespace OpenBve
  [DataContract]
        private class StaticObjectInstanceData
        {
+			[DataMember(Name = "carIndex", EmitDefaultValue = true)]
+			public int CarIndex { get; set; }
+
 			/// <summary>UV offset from TextureShiftX/YFunction; absent when zero.</summary>
 			[DataMember(Name = "textureOffset", EmitDefaultValue = false)]
 			public double[] TextureOffset { get; set; }
@@ -845,6 +855,7 @@ namespace OpenBve
 			// State and scenery animation have their own pipes, so neither waits behind the others.
 			StartChannel(".State", "getTrainState");
 			StartChannel(".Dynamic", "getDynamicObjectSnapshot");
+			StartChannel(".Train", "getTrainObjectSnapshot");
 		}
 
 		public static void Stop()
@@ -926,6 +937,8 @@ namespace OpenBve
 		}
 
 		private static volatile bool resetDynamicChannel;
+		private static volatile bool resetTrainChannel;
+		private static readonly Dictionary<ObjectState, int> TrainObjectCar = new Dictionary<ObjectState, int>();
 
 		private static void StartChannel(string suffix, string requestType)
 		{
@@ -949,6 +962,10 @@ namespace OpenBve
 						{
 							// The game thread forgets what it sent before building the next snapshot.
 							resetDynamicChannel = true;
+						}
+						else if (suffix == ".Train")
+						{
+							resetTrainChannel = true;
 						}
 						using (var reader = new StreamReader(pipe, Encoding.UTF8, false, 1024, true))
 						using (var writer = new StreamWriter(pipe, new UTF8Encoding(false), 65536, true))
@@ -1193,18 +1210,24 @@ namespace OpenBve
 
 			if (request.Type == "getStaticObjectSnapshot")
 			{
+				StaticObjectSnapshot scenery = Program.Renderer == null
+					? null
+					: BuildObjectSnapshot(
+						Program.Renderer.StaticObjectStates,
+						true,
+						null,
+						StaticInstanceIds);
+				if (scenery != null)
+				{
+					scenery.Environment = BuildEnvironment();
+				}
+
 				return new IpcResponse
 				{
 					Type = "staticObjectSnapshot",
 					Status = Program.Renderer == null ? "unavailable" : "ok",
 					SessionId = CurrentSessionId,
-					StaticObjects = Program.Renderer == null
-						? null
-						: BuildObjectSnapshot(
-							Program.Renderer.StaticObjectStates,
-							true,
-							null,
-							StaticInstanceIds)
+					StaticObjects = scenery
 				};
 			}
 
@@ -1271,6 +1294,13 @@ namespace OpenBve
 				List<ObjectState> objects =
 					GetActiveTrainObjects(out interiorObjects);
 
+				if (resetTrainChannel)
+				{
+					resetTrainChannel = false;
+					SentStaticCab.Clear();
+					SentTrainMeshIds.Clear();
+				}
+
 				StaticObjectSnapshot snapshot =
 					BuildObjectSnapshot(objects, false, interiorObjects, TrainInstanceIds);
 
@@ -1305,6 +1335,20 @@ namespace OpenBve
 				lock (StateLock)
 				{
 					reference = latestTrainState;
+				}
+				if (reference != null && reference.Cars != null)
+				{
+					// Ten numbers per car: index, position, forward, up.
+					var cars = new List<double>();
+					foreach (var c in reference.Cars)
+					{
+						cars.AddRange(new double[]
+						{
+							c.Index, c.WorldX, c.WorldY, c.WorldZ,
+							c.DirectionX, c.DirectionY, c.DirectionZ, c.UpX, c.UpY, c.UpZ
+						});
+					}
+					snapshot.CarTransforms = cars.ToArray();
 				}
 				if (reference != null)
 				{
@@ -1510,6 +1554,51 @@ namespace OpenBve
 
 				return false;
 			}
+		}
+
+		[DataContract]
+		private sealed class EnvironmentData
+		{
+			// Direction towards the light, in OpenBVE world coordinates.
+			[DataMember(Name = "lightDirection")] public double[] LightDirection { get; set; }
+			[DataMember(Name = "lightColor")] public int[] LightColor { get; set; }
+			[DataMember(Name = "backgroundTextureId")] public string BackgroundTextureId { get; set; }
+			[DataMember(Name = "backgroundWidth")] public int BackgroundWidth { get; set; }
+			[DataMember(Name = "backgroundHeight")] public int BackgroundHeight { get; set; }
+			[DataMember(Name = "backgroundRepetition")] public double BackgroundRepetition { get; set; }
+			[DataMember(Name = "backgroundKeepAspect")] public bool BackgroundKeepAspect { get; set; }
+			[DataMember(Name = "backgroundDistance")] public double BackgroundDistance { get; set; }
+		}
+
+		private static EnvironmentData BuildEnvironment()
+		{
+			var route = Program.CurrentRoute;
+			if (route == null)
+			{
+				return null;
+			}
+
+			var light = route.Atmosphere.LightPosition;
+			var color = route.Atmosphere.DiffuseLightColor;
+			var data = new EnvironmentData
+			{
+				LightDirection = new double[] { light.X, light.Y, light.Z },
+				LightColor = new int[] { color.R, color.G, color.B }
+			};
+
+			// Image backgrounds only; 3D background objects are not exported.
+			if (route.CurrentBackground is OpenBveApi.Routes.StaticBackground background &&
+				background.Texture != null)
+			{
+				data.BackgroundTextureId = RegisterTexture(background.Texture);
+				data.BackgroundWidth = background.Texture.Width;
+				data.BackgroundHeight = background.Texture.Height;
+				data.BackgroundRepetition = background.Repetition;
+				data.BackgroundKeepAspect = background.KeepAspectRatio;
+				data.BackgroundDistance = background.BackgroundImageDistance;
+			}
+
+			return data;
 		}
 
 		private static string RegisterTexture(
@@ -1865,6 +1954,7 @@ namespace OpenBve
 			var result = new List<ObjectState>();
 			interiorObjects = new HashSet<ObjectState>();
 
+			TrainObjectCar.Clear();
 			var train = TrainManagerBase.PlayerTrain;
 
 			if (train == null || train.Cars == null)
@@ -1882,6 +1972,8 @@ namespace OpenBve
 					continue;
 				}
 
+				int objectsBeforeCar = result.Count;
+
 				AddCarSectionObjects(
 					result,
 					interiorObjects,
@@ -1897,6 +1989,11 @@ namespace OpenBve
 					car,
 					CarSectionType.Interior,
 					true);
+
+				for (int i = objectsBeforeCar; i < result.Count; i++)
+				{
+					TrainObjectCar[result[i]] = car.Index;
+				}
 
 				// Diagnose the driver's interior section once per application run.
 				if (!hasLoggedPanelDiagnostics &&
@@ -2266,8 +2363,8 @@ Normal = new[] { faceVertex.Normal.X, faceVertex.Normal.Y, faceVertex.Normal.Z }
 							HasLightMapTexture = material.LightMapTexture != null,
 
 							DaytimeTextureId = RegisterTexture(material.DaytimeTexture),
-							NighttimeTextureId = RegisterTexture(material.NighttimeTexture),
-							LightMapTextureId = RegisterTexture(material.LightMapTexture)
+							NighttimeTextureId = null,
+							LightMapTextureId = null
 						});
 					}
 				
@@ -2285,6 +2382,9 @@ var matrix = state.ModelMatrix;
                {
 	InstanceId = currentInstanceId,
 	MeshId = meshId,
+CarIndex = ReferenceEquals(stableInstanceIds, TrainInstanceIds) && TrainObjectCar.TryGetValue(state, out int carOfObject)
+	? carOfObject
+	: -1,
 TextureOffset = state.TextureTranslation.Row3.X == 0.0 && state.TextureTranslation.Row3.Y == 0.0
 	? null
 	: new double[] { state.TextureTranslation.Row3.X, state.TextureTranslation.Row3.Y },
