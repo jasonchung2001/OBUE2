@@ -56,6 +56,56 @@ struct FOpenBVECarState
 };
 
 USTRUCT(BlueprintType)
+struct FOpenBVEHeadlightState
+{
+    GENERATED_BODY()
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "OpenBVE|Headlights")
+    int32 Id = 0;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "OpenBVE|Headlights")
+    int32 CarIndex = 0;
+
+    // OpenBVE coordinates, in metres.
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "OpenBVE|Headlights")
+    double X = 0.0;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "OpenBVE|Headlights")
+    double Y = 0.0;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "OpenBVE|Headlights")
+    double Z = 0.0;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "OpenBVE|Headlights")
+    double Pitch = 0.0;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "OpenBVE|Headlights")
+    double PlanarRotation = 0.0;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "OpenBVE|Headlights")
+    int32 Red = 255;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "OpenBVE|Headlights")
+    int32 Green = 255;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "OpenBVE|Headlights")
+    int32 Blue = 255;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "OpenBVE|Headlights")
+    double Brightness = 0.0;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "OpenBVE|Headlights")
+    double ConeAngle = 0.0;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "OpenBVE|Headlights")
+    double AttenuationRadius = 0.0;
+
+    // Current evaluated value of the OpenBVE Function expression.
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "OpenBVE|Headlights")
+    double Value = 0.0;
+};
+
+USTRUCT(BlueprintType)
 struct FOpenBVECameraState
 {
     GENERATED_BODY()
@@ -176,6 +226,9 @@ public:
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "OpenBVE|Cars")
     TArray<FOpenBVECarState> Cars;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "OpenBVE|Headlights")
+    TArray<FOpenBVEHeadlightState> Headlights;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "OpenBVE|Camera")
     FOpenBVECameraState CameraState;

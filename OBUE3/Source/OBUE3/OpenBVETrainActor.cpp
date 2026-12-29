@@ -8,6 +8,7 @@
 #include "Components/StaticMeshComponent.h"
 
 #include "UObject/ConstructorHelpers.h"
+#include "Components/SpotLightComponent.h"
 
 
 AOpenBVETrainActor::AOpenBVETrainActor()
@@ -343,9 +344,128 @@ void AOpenBVETrainActor::UpdateCarMeshes()
 }
 
 
+void AOpenBVETrainActor::UpdateHeadlights()
+{
+    if (!IpcActor)
+    {
+        return;
+    }
+
+    TSet<int32> ActiveHeadlightIds;
+
+    for (const FOpenBVEHeadlightState& Headlight : IpcActor->Headlights)
+    {
+        const int32 Id = Headlight.Id;
+        const int32 CarIndex = Headlight.CarIndex;
+
+        if (!CarMeshes.IsValidIndex(CarIndex) ||
+            !IsValid(CarMeshes[CarIndex]))
+        {
+            continue;
+        }
+
+        ActiveHeadlightIds.Add(Id);
+
+        USpotLightComponent* Light = nullptr;
+
+        if (TObjectPtr<USpotLightComponent>* Existing =
+            HeadlightComponents.Find(Id))
+        {
+            Light = Existing->Get();
+        }
+
+        if (!IsValid(Light))
+        {
+            Light = NewObject<USpotLightComponent>(
+                this,
+                *FString::Printf(TEXT("OpenBVEHeadlight_%d"), Id)
+            );
+
+            if (!Light)
+            {
+                continue;
+            }
+
+            Light->SetMobility(EComponentMobility::Movable);
+            Light->SetupAttachment(CarMeshes[CarIndex]);
+            Light->RegisterComponent();
+
+            HeadlightComponents.Add(Id, Light);
+        }
+        else if (Light->GetAttachParent() != CarMeshes[CarIndex])
+        {
+            Light->AttachToComponent(
+                CarMeshes[CarIndex],
+                FAttachmentTransformRules::KeepRelativeTransform
+            );
+        }
+
+        // OpenBVE (X,Y,Z) -> Unreal (Z,X,Y), metres -> centimetres.
+        Light->SetRelativeLocation(
+            FVector(
+                Headlight.Z * 100.0,
+                Headlight.X * 100.0,
+                Headlight.Y * 100.0
+            )
+        );
+
+        // OpenBVE pitch and planar rotation, in degrees.
+        Light->SetRelativeRotation(
+            FRotator(
+                Headlight.Pitch,
+                Headlight.PlanarRotation,
+                0.0
+            )
+        );
+
+        Light->SetLightColor(
+            FLinearColor(
+                Headlight.Red / 255.0f,
+                Headlight.Green / 255.0f,
+                Headlight.Blue / 255.0f
+            )
+        );
+
+        Light->SetIntensityUnits(ELightUnits::Candelas);
+
+        // The evaluated function controls the brightness.
+        // Values greater than 1 are allowed to scale brightness.
+        const double EffectiveBrightness =
+            Headlight.Brightness * FMath::Max(0.0, Headlight.Value);
+
+        Light->SetIntensity(EffectiveBrightness);
+
+        Light->SetOuterConeAngle(
+            FMath::Clamp(Headlight.ConeAngle, 0.0, 90.0)
+        );
+
+        Light->SetAttenuationRadius(
+            Headlight.AttenuationRadius * 100.0
+        );
+
+        Light->SetVisibility(EffectiveBrightness > 0.0);
+    }
+
+    // Disable components whose definitions are no longer present.
+    for (auto& Pair : HeadlightComponents)
+    {
+        if (!ActiveHeadlightIds.Contains(Pair.Key) &&
+            IsValid(Pair.Value))
+        {
+            Pair.Value->SetVisibility(false);
+            Pair.Value->SetIntensity(0.0);
+        }
+    }
+}
+
 void AOpenBVETrainActor::BeginPlay()
 {
     Super::BeginPlay();
+
+    if (IpcActor)
+    {
+        AddTickPrerequisiteActor(IpcActor);
+    }
 }
 
 
@@ -405,6 +525,7 @@ void AOpenBVETrainActor::Tick(float DeltaTime)
 
 
     UpdateCarMeshes();
+    UpdateHeadlights();
 
 
     // --------------------------------------------------

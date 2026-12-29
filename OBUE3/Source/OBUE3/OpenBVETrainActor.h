@@ -9,6 +9,7 @@ class AOpenBVEIpcActor;
 class USceneComponent;
 class UStaticMeshComponent;
 class UStaticMesh;
+class USpotLightComponent;
 
 UCLASS()
 class OBUE3_API AOpenBVETrainActor : public AActor
@@ -37,6 +38,11 @@ private:
 
     UPROPERTY(Transient)
     TArray<TObjectPtr<UStaticMeshComponent>> WheelMeshes;
+
+    UPROPERTY(Transient)
+    TMap<int32, TObjectPtr<USpotLightComponent>> HeadlightComponents;
+
+    void UpdateHeadlights();
 
     UPROPERTY()
     TObjectPtr<UStaticMesh> TrainBodyMesh;

@@ -181,6 +181,19 @@ public:
         TUniquePtr<FRunnableThread> DynamicThread(
             FRunnableThread::Create(&DynamicWorker, TEXT("OpenBVEDynamicWorker")));
 
+        FOpenBVEChannelWorker TrainWorker(bStopRequested,
+            L"\\\\.\\pipe\\OpenBVE.Unreal.Train", "{\"type\":\"getTrainObjectSnapshot\"}\n",
+            TEXT("getTrainObjectSnapshot"), 1.0 / 30.0,
+            [this]() { return bInitialSnapshotLoadingComplete.load(std::memory_order_acquire) && !bTrainPending; },
+            [this](FString&& Response)
+            {
+                bTrainPending = true;
+                TrainObjectSnapshotQueue.Enqueue(
+                    MakeShared<FString, ESPMode::ThreadSafe>(MoveTemp(Response)));
+            });
+        TUniquePtr<FRunnableThread> TrainThread(
+            FRunnableThread::Create(&TrainWorker, TEXT("OpenBVETrainWorker")));
+
         double LastTextureTelemetryTime = FPlatformTime::Seconds();
         int64 TotalTextureRequestsSent = 0;
         int64 TotalTextureResponseCharacters = 0;
@@ -319,7 +332,9 @@ public:
                 const bool bTrainSnapshotDeferred =
                     TextureRequestsThisCycle > 0 || bTextureQueueHasPendingRequests;
 
-                if (!bTrainSnapshotDeferred && !bTrainPending &&
+                // Only the first load uses this pipe; TrainWorker takes over afterwards.
+                if (!bInitialSnapshotLoadingComplete.load(std::memory_order_acquire) &&
+                    !bTrainSnapshotDeferred && !bTrainPending &&
                     FPlatformTime::Seconds() - LastTrainRefresh >= 1.0 / 30.0)
                 {
                     FString TrainSnapshotResponse;
@@ -1451,6 +1466,83 @@ bool AOpenBVEIpcActor::ParseStateResponse(
         TEXT("[OpenBVE] Parsed %d car states"),
         Cars.Num()
     );
+
+    // ============================================================
+// Parse headlight states
+// ============================================================
+
+    const TArray<TSharedPtr<FJsonValue>>* HeadlightArray = nullptr;
+
+    // Only replace the existing array when the response actually
+    // contains the headlights field. An explicit empty array clears it.
+    if (State->TryGetArrayField(TEXT("headlights"), HeadlightArray)
+        && HeadlightArray)
+    {
+        Headlights.Reset();
+
+        for (const TSharedPtr<FJsonValue>& HeadlightValue : *HeadlightArray)
+        {
+            if (!HeadlightValue.IsValid())
+            {
+                continue;
+            }
+
+            const TSharedPtr<FJsonObject> HeadlightObject =
+                HeadlightValue->AsObject();
+
+            if (!HeadlightObject.IsValid())
+            {
+                continue;
+            }
+
+            FOpenBVEHeadlightState Headlight;
+            double Number = 0.0;
+
+            if (HeadlightObject->TryGetNumberField(TEXT("id"), Number))
+                Headlight.Id = static_cast<int32>(Number);
+
+            if (HeadlightObject->TryGetNumberField(TEXT("carIndex"), Number))
+                Headlight.CarIndex = static_cast<int32>(Number);
+
+            HeadlightObject->TryGetNumberField(TEXT("x"), Headlight.X);
+            HeadlightObject->TryGetNumberField(TEXT("y"), Headlight.Y);
+            HeadlightObject->TryGetNumberField(TEXT("z"), Headlight.Z);
+
+            HeadlightObject->TryGetNumberField(TEXT("pitch"), Headlight.Pitch);
+            HeadlightObject->TryGetNumberField(
+                TEXT("planarRotation"), Headlight.PlanarRotation);
+
+            if (HeadlightObject->TryGetNumberField(TEXT("red"), Number))
+                Headlight.Red = static_cast<int32>(Number);
+
+            if (HeadlightObject->TryGetNumberField(TEXT("green"), Number))
+                Headlight.Green = static_cast<int32>(Number);
+
+            if (HeadlightObject->TryGetNumberField(TEXT("blue"), Number))
+                Headlight.Blue = static_cast<int32>(Number);
+
+            HeadlightObject->TryGetNumberField(
+                TEXT("brightness"), Headlight.Brightness);
+
+            HeadlightObject->TryGetNumberField(
+                TEXT("coneAngle"), Headlight.ConeAngle);
+
+            HeadlightObject->TryGetNumberField(
+                TEXT("attenuationRadius"), Headlight.AttenuationRadius);
+
+            HeadlightObject->TryGetNumberField(
+                TEXT("value"), Headlight.Value);
+
+            Headlights.Add(Headlight);
+        }
+
+        UE_LOG(
+            LogTemp,
+            Display,
+            TEXT("[OpenBVE Headlights] Parsed %d headlight definitions"),
+            Headlights.Num()
+        );
+    }
 
     return true;
 }
