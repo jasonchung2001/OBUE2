@@ -3360,7 +3360,38 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                     }
                     else
                     {
+                        // Static scenery uses the cached MID directly. Keep its
+                        // runtime material diagnostics here (the train-only
+                        // ComponentMID diagnostics above do not execute for scenery).
                         ProcMesh->SetMaterial(MaterialIndex, MID);
+
+                        UTexture* SceneryTexture = nullptr;
+                        const bool bHasSceneryTexture =
+                            MID->GetTextureParameterValue(
+                                FName(TEXT("OpenBVETexture")),
+                                SceneryTexture);
+
+                        UTexture2D* SceneryTexture2D =
+                            Cast<UTexture2D>(SceneryTexture);
+
+                        UE_LOG(
+                            LogTemp,
+                            Warning,
+                            TEXT("[OpenBVE Scenery Material Runtime Check] Mesh=%d Material=%d MID=%s Parent=%s Assigned=%s TextureParameterFound=%s Texture=%s SRGB=%s MaterialColor=(%.3f,%.3f,%.3f,%.3f) NightBlend=%.3f"),
+                            CurrentMeshId,
+                            MaterialIndex,
+                            *GetNameSafe(MID),
+                            *GetNameSafe(MID->Parent),
+                            *GetNameSafe(ProcMesh->GetMaterial(MaterialIndex)),
+                            bHasSceneryTexture ? TEXT("true") : TEXT("false"),
+                            *GetNameSafe(SceneryTexture),
+                            SceneryTexture2D && SceneryTexture2D->SRGB
+                                ? TEXT("true") : TEXT("false"),
+                            Color.R,
+                            Color.G,
+                            Color.B,
+                            Color.A,
+                            NightBlend);
                     }
                 }
             }
