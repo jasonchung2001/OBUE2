@@ -621,7 +621,9 @@ void AOpenBVEObjectImporter::ApplyEnvironment(const TSharedPtr<FJsonObject>& Env
                 static_cast<uint8>((*AmbientColor)[0]->AsNumber()),
                 static_cast<uint8>((*AmbientColor)[1]->AsNumber()),
                 static_cast<uint8>((*AmbientColor)[2]->AsNumber()))));
-            SkyLight->SetIntensity(1.0f);
+            double AmbientIntensity = 100.0;
+            Environment->TryGetNumberField(TEXT("ambientLightIntensity"), AmbientIntensity);
+            SkyLight->SetIntensity(static_cast<float>(AmbientIntensity));
             SkyLight->RecaptureSky();
         }
     }
