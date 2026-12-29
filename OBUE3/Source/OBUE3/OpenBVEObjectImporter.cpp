@@ -4397,6 +4397,55 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             return nullptr;
         }
 
+        // Temporary brightness diagnostic for the scenery texture under investigation.
+        // Values are measured from decoded RGBA bytes before Unreal texture upload.
+        if (TextureId == TEXT("texture_dc0d821574d94c1e9fb6ce9326004466_0"))
+        {
+            int32 MinR = 255, MinG = 255, MinB = 255;
+            int32 MaxR = 0, MaxG = 0, MaxB = 0;
+            int64 SumR = 0, SumG = 0, SumB = 0;
+            int64 PixelCount = 0;
+
+            for (int32 PixelIndex = 0; PixelIndex + 3 < Pixels.RGBA.Num(); PixelIndex += 4)
+            {
+                const int32 R = Pixels.RGBA[PixelIndex + 0];
+                const int32 G = Pixels.RGBA[PixelIndex + 1];
+                const int32 B = Pixels.RGBA[PixelIndex + 2];
+
+                MinR = FMath::Min(MinR, R);
+                MinG = FMath::Min(MinG, G);
+                MinB = FMath::Min(MinB, B);
+                MaxR = FMath::Max(MaxR, R);
+                MaxG = FMath::Max(MaxG, G);
+                MaxB = FMath::Max(MaxB, B);
+
+                SumR += R;
+                SumG += G;
+                SumB += B;
+                ++PixelCount;
+            }
+
+            if (PixelCount > 0)
+            {
+                UE_LOG(
+                    LogTemp,
+                    Warning,
+                    TEXT("[OpenBVE Texture RGB Diagnostic] Texture=%s Size=%dx%d Pixels=%lld | Min=(%d,%d,%d) Max=(%d,%d,%d) Average=(%.2f,%.2f,%.2f) NormalizedAverage=(%.4f,%.4f,%.4f)"),
+                    *TextureId,
+                    Pixels.Width,
+                    Pixels.Height,
+                    PixelCount,
+                    MinR, MinG, MinB,
+                    MaxR, MaxG, MaxB,
+                    static_cast<double>(SumR) / PixelCount,
+                    static_cast<double>(SumG) / PixelCount,
+                    static_cast<double>(SumB) / PixelCount,
+                    static_cast<double>(SumR) / (PixelCount * 255.0),
+                    static_cast<double>(SumG) / (PixelCount * 255.0),
+                    static_cast<double>(SumB) / (PixelCount * 255.0));
+            }
+        }
+
         // Reuse an existing Unreal texture if available.
         if (TObjectPtr<UTexture2D>* Existing =
             CreatedTextures.Find(TextureId))
