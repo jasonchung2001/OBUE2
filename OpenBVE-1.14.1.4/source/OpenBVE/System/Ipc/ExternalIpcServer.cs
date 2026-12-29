@@ -1569,6 +1569,7 @@ namespace OpenBve
 			// Direction towards the light, in OpenBVE world coordinates.
 			[DataMember(Name = "lightDirection")] public double[] LightDirection { get; set; }
 			[DataMember(Name = "lightColor")] public int[] LightColor { get; set; }
+			[DataMember(Name = "ambientLightColor")] public int[] AmbientLightColor { get; set; }
 			[DataMember(Name = "backgroundTextureId")] public string BackgroundTextureId { get; set; }
 			[DataMember(Name = "backgroundWidth")] public int BackgroundWidth { get; set; }
 			[DataMember(Name = "backgroundHeight")] public int BackgroundHeight { get; set; }
@@ -1697,7 +1698,13 @@ namespace OpenBve
 			var data = new EnvironmentData
 			{
 				LightDirection = new double[] { light.X, light.Y, light.Z },
-				LightColor = new int[] { color.R, color.G, color.B }
+				LightColor = new int[] { color.R, color.G, color.B },
+				AmbientLightColor = new int[]
+				{
+					route.Atmosphere.AmbientLightColor.R,
+					route.Atmosphere.AmbientLightColor.G,
+					route.Atmosphere.AmbientLightColor.B
+				}
 			};
 
 			// Image backgrounds only; 3D background objects are not exported.
