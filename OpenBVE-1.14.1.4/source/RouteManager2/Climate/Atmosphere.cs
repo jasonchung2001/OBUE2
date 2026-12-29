@@ -16,6 +16,9 @@ namespace RouteManager2.Climate
 		/// <summary>The ambient light color</summary>
 		public Color24 AmbientLightColor = Color24.LightGrey;
 
+		/// <summary>The intensity applied to the Unreal Engine ambient skylight.</summary>
+		public double AmbientLightIntensity = 100.0;
+
 		/// <summary>The initial elevation in meters</summary>
 		public double InitialElevation = 0.0;
 
