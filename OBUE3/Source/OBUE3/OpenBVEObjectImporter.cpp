@@ -2124,12 +2124,10 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             TEXT("daytimeNighttimeBlend"),
             DaytimeNighttimeBlendValue);
 
-        const float NightBlend = bTrainSnapshot
-            ? FMath::Clamp(
-                static_cast<float>(DaytimeNighttimeBlendValue) / 255.0f,
-                0.0f,
-                1.0f)
-            : 0.0f;
+        const float NightBlend = FMath::Clamp(
+            static_cast<float>(DaytimeNighttimeBlendValue) / 255.0f,
+            0.0f,
+            1.0f);
 
 
         if (bTrainSnapshot && bIsInterior)
@@ -2173,22 +2171,19 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             if (IsValid(ExistingComponent->Get()))
             {
                 UProceduralMeshComponent* Component = ExistingComponent->Get();
-                if (bTrainSnapshot)
+                for (int32 MaterialIndex = 0;
+                    MaterialIndex < Component->GetNumMaterials();
+                    ++MaterialIndex)
                 {
-                    for (int32 MaterialIndex = 0;
-                        MaterialIndex < Component->GetNumMaterials();
-                        ++MaterialIndex)
-                    {
-                        UMaterialInstanceDynamic* ComponentMID =
-                            Cast<UMaterialInstanceDynamic>(
-                                Component->GetMaterial(MaterialIndex));
+                    UMaterialInstanceDynamic* ComponentMID =
+                        Cast<UMaterialInstanceDynamic>(
+                            Component->GetMaterial(MaterialIndex));
 
-                        if (ComponentMID)
-                        {
-                            ComponentMID->SetScalarParameterValue(
-                                TEXT("OpenBVENightBlend"),
-                                NightBlend);
-                        }
+                    if (ComponentMID)
+                    {
+                        ComponentMID->SetScalarParameterValue(
+                            TEXT("OpenBVENightBlend"),
+                            NightBlend);
                     }
                 }
                 // Update the existing component's position from the latest snapshot.
@@ -3005,8 +3000,10 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                 }
 
                 if (MID && bNeedsMaterialSetup)
-                
                 {
+                    MID->SetScalarParameterValue(
+                        TEXT("OpenBVENightBlend"),
+                        NightBlend);
                     MID->SetVectorParameterValue(TEXT("BaseColor"), Color);
                     MID->SetVectorParameterValue(TEXT("Color"), Color);
                     MID->SetScalarParameterValue(
@@ -3088,9 +3085,9 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                             }
                         }
 
-                        // A train face without a nighttime texture must use
-                        // its daytime texture for both sides of the night blend.
-                        if (bTrainSnapshot &&
+                        // Any face without a nighttime texture uses its
+                        // daytime texture for both sides of the night blend.
+                        if (NighttimeTextureId.IsEmpty() &&
                             !DaytimeTextureId.IsEmpty())
                         {
                             TObjectPtr<UTexture2D>* DayTexture =
@@ -3103,7 +3100,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                                     DayTexture->Get());
                                 UE_LOG(
                                     LogTemp,
-                                    Verbose,
+                                    Display,
                                     TEXT("[OpenBVE Materials] Applied daytime texture %s as nighttime fallback immediately."),
                                     *DaytimeTextureId);
                             }
@@ -3226,7 +3223,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
                                 // If there is no night texture, mirror the daytime
                                 // texture into the night slot, including deferred loads.
-                                if (bTrainSnapshot)
+                                if (NighttimeTextureId.IsEmpty())
                                 {
                                     TObjectPtr<UTexture2D>* DayTexture =
                                         CreatedTextures.Find(DaytimeTextureId);
@@ -4523,7 +4520,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
             UE_LOG(
                 LogTemp,
-                Verbose,
+                Display,
                 TEXT("[OpenBVE Materials] Applied daytime fallback as nighttime texture %s to %d materials."),
                 *TextureId,
                 AppliedFallbackCount);
