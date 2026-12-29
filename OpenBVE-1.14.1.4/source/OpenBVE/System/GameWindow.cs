@@ -244,6 +244,9 @@ namespace OpenBve
 				World.UpdateAbsoluteCamera(TimeElapsed);
 			}
 			Program.TrainManager.UpdateTrainObjects(TimeElapsed, false);
+			// External IPC: camera, cab and car frame all match at this point, so publish them here
+			ExternalIpcServer.RefreshTrainState();
+			ExternalIpcServer.RefreshCameraState();
 			if (Program.Renderer.Camera.CurrentMode == CameraViewMode.Interior | Program.Renderer.Camera.CurrentMode == CameraViewMode.InteriorLookAhead | Program.Renderer.Camera.CurrentMode == CameraViewMode.Exterior)
 			{
 				int d = TrainManager.PlayerTrain.DriverCar;
@@ -419,8 +422,6 @@ namespace OpenBve
 				{
 					MainLoop.ProcessExternalControls(TimeElapsed);
 				}
-				ExternalIpcServer.RefreshTrainState();
-				ExternalIpcServer.RefreshCameraState();
 			}
 		}
 

@@ -143,8 +143,10 @@ namespace OpenBve
 		private static int NextMeshId = 0;
 
 		// Set true ONLY if the Unreal client keeps mesh definitions cached by meshId.
-		private static readonly bool SendMeshDefinitionsOnce = false;
+		private static readonly bool SendMeshDefinitionsOnce = true;
 		private static readonly HashSet<int> SentMeshIds = new HashSet<int>();
+		// The Unreal importer caches definitions, so train meshes are sent once per connection.
+		private static readonly HashSet<int> SentTrainMeshIds = new HashSet<int>();
 
 		// Dynamic scenery instances keep stable IDs across successive snapshots.
 		private static readonly Dictionary<ObjectState, int> StaticInstanceIds =
@@ -156,6 +158,43 @@ namespace OpenBve
 		private static readonly Dictionary<ObjectState, int> TrainInstanceIds =
 			new Dictionary<ObjectState, int>();
 		private static int NextTrainInstanceId = 0;
+		// Cab parts with no animation, and the day/night blend they were last sent with.
+		private static readonly HashSet<int> SentDynamicMeshIds = new HashSet<int>();
+		private static readonly HashSet<ObjectState> StaticCabObjects = new HashSet<ObjectState>();
+		private static readonly Dictionary<ObjectState, int> SentStaticCab = new Dictionary<ObjectState, int>();
+
+		// What was last sent for each animated scenery part, so unchanged ones can be left out.
+		private sealed class SentScenery
+		{
+			public StaticObject Prototype;
+			public double[] Matrix;
+			public int Blend;
+			public int Tick;
+		}
+		private static readonly Dictionary<ObjectState, SentScenery> SentDynamic = new Dictionary<ObjectState, SentScenery>();
+
+		private static bool SceneryUnchanged(ObjectState state, int instanceId)
+		{
+			var m = state.ModelMatrix;
+			double[] matrix =
+			{
+				m.Row0.X, m.Row0.Y, m.Row0.Z, m.Row0.W, m.Row1.X, m.Row1.Y, m.Row1.Z, m.Row1.W,
+				m.Row2.X, m.Row2.Y, m.Row2.Z, m.Row2.W, m.Row3.X, m.Row3.Y, m.Row3.Z, m.Row3.W,
+				state.TextureTranslation.Row3.X, state.TextureTranslation.Row3.Y
+			};
+			int blend = (int)state.DaytimeNighttimeBlend;
+			int now = Environment.TickCount;
+			// Resend every 2-4 s anyway, in case Unreal missed one; the offset spreads them out.
+			if (SentDynamic.TryGetValue(state, out SentScenery last) &&
+				ReferenceEquals(last.Prototype, state.Prototype) && last.Blend == blend &&
+				unchecked(now - last.Tick) < 2000 + instanceId % 20 * 100 &&
+				matrix.SequenceEqual(last.Matrix))
+			{
+				return true;
+			}
+			SentDynamic[state] = new SentScenery { Prototype = state.Prototype, Matrix = matrix, Blend = blend, Tick = now };
+			return false;
+		}
 
 		// A new generation is created for every successful IPC handshake.
 			// Snapshot consumers use it to invalidate mesh IDs cached from an
@@ -342,6 +381,18 @@ namespace OpenBve
 		[DataContract]
 		private class StaticObjectSnapshot
 		{
+			/// <summary>Player train position, forward and up, read at the same instant as a train snapshot.</summary>
+			/// <summary>Every live train instance, including static ones left out of instances.</summary>
+			[DataMember(Name = "activeInstanceIds", EmitDefaultValue = false)]
+			public List<int> ActiveInstanceIds { get; set; }
+
+			[DataMember(Name = "referenceTransform", EmitDefaultValue = false)]
+			public double[] ReferenceTransform { get; set; }
+
+			/// <summary>Camera pose, sent only when OpenBVE places the cab relative to the camera.</summary>
+			[DataMember(Name = "referenceCamera", EmitDefaultValue = false)]
+			public double[] ReferenceCamera { get; set; }
+
 			[DataMember(Name = "type")]
 		public string Type
 		{
@@ -477,6 +528,10 @@ namespace OpenBve
  [DataContract]
        private class StaticObjectInstanceData
        {
+			/// <summary>UV offset from TextureShiftX/YFunction; absent when zero.</summary>
+			[DataMember(Name = "textureOffset", EmitDefaultValue = false)]
+			public double[] TextureOffset { get; set; }
+
 	 [DataMember(Name = "instanceId")] public int InstanceId
 {
 	get; set;
@@ -786,6 +841,10 @@ namespace OpenBve
 			serverThread.IsBackground = true;
 			serverThread.Name = "OpenBVE IPC Server";
 			serverThread.Start();
+
+			// State and scenery animation have their own pipes, so neither waits behind the others.
+			StartChannel(".State", "getTrainState");
+			StartChannel(".Dynamic", "getDynamicObjectSnapshot");
 		}
 
 		public static void Stop()
@@ -866,6 +925,56 @@ namespace OpenBve
 			return job.Response;
 		}
 
+		private static volatile bool resetDynamicChannel;
+
+		private static void StartChannel(string suffix, string requestType)
+		{
+			Thread thread = new Thread(() => ChannelLoop(suffix, requestType));
+			thread.IsBackground = true;
+			thread.Name = "OpenBVE IPC " + suffix;
+			thread.Start();
+		}
+
+		private static void ChannelLoop(string suffix, string requestType)
+		{
+			while (running)
+			{
+				try
+				{
+					using (var pipe = new NamedPipeServerStream(PipeName + suffix, PipeDirection.InOut, 1,
+						PipeTransmissionMode.Byte, PipeOptions.None, 1 << 20, 1 << 20))
+					{
+						pipe.WaitForConnection();
+						if (suffix == ".Dynamic")
+						{
+							// The game thread forgets what it sent before building the next snapshot.
+							resetDynamicChannel = true;
+						}
+						using (var reader = new StreamReader(pipe, Encoding.UTF8, false, 1024, true))
+						using (var writer = new StreamWriter(pipe, new UTF8Encoding(false), 65536, true))
+						{
+							writer.AutoFlush = true;
+							string line;
+							while (running && (line = reader.ReadLine()) != null)
+							{
+								IpcRequest request = Deserialize<IpcRequest>(line);
+								IpcResponse response = request != null && request.Type == requestType
+									? Dispatch(request)
+									: new IpcResponse { Type = "error", Status = "error", Message = "This pipe only accepts " + requestType + "." };
+								writer.WriteLine(Serialize(response));
+							}
+						}
+					}
+				}
+				catch (Exception ex)
+				{
+					// The client went away; wait for the next one.
+					System.Diagnostics.Debug.WriteLine("[IPC " + suffix + "] " + ex.Message);
+					Thread.Sleep(100);
+				}
+			}
+		}
+
 		private static void ServerLoop()
 		{
 			while (running)
@@ -897,6 +1006,10 @@ namespace OpenBve
 
 					// A new host connection has no cached meshes yet.
 					SentMeshIds.Clear();
+					SentTrainMeshIds.Clear();
+					SentStaticCab.Clear();
+					SentDynamic.Clear();
+					SentDynamicMeshIds.Clear();
 
 					using (StreamReader reader =
 						new StreamReader(pipe, Encoding.UTF8, false, 1024, true))
@@ -1121,6 +1234,23 @@ namespace OpenBve
 							Program.Renderer.VisibleObjects.Objects.ContainsKey(state))
 						.ToList();
 
+				if (resetDynamicChannel)
+				{
+					resetDynamicChannel = false;
+					SentDynamic.Clear();
+					SentDynamicMeshIds.Clear();
+				}
+
+				// Forget parts that left view, so they are sent again when they return.
+				var visible = new HashSet<ObjectState>(visibleDynamicObjects);
+				foreach (var gone in new List<ObjectState>(SentDynamic.Keys))
+				{
+					if (!visible.Contains(gone))
+					{
+						SentDynamic.Remove(gone);
+					}
+				}
+
 				return new IpcResponse
 				{
 					Type = "dynamicObjectSnapshot",
@@ -1143,6 +1273,48 @@ namespace OpenBve
 
 				StaticObjectSnapshot snapshot =
 					BuildObjectSnapshot(objects, false, interiorObjects, TrainInstanceIds);
+
+				// Forget parts that have gone (e.g. a view change), so they are sent again on return.
+				var live = new HashSet<ObjectState>(objects);
+				foreach (var gone in new List<ObjectState>(SentStaticCab.Keys))
+				{
+					if (!live.Contains(gone))
+					{
+						SentStaticCab.Remove(gone);
+					}
+				}
+
+				// Same test as AnimatedObject.Update uses to place the cab from the camera.
+				var camera = Program.Renderer?.Camera;
+				if (camera != null &&
+					camera.CurrentRestriction != OpenBveApi.Graphics.CameraRestrictionMode.NotAvailable &&
+					camera.CurrentRestriction != OpenBveApi.Graphics.CameraRestrictionMode.Restricted3D &&
+					(camera.CurrentMode == OpenBveApi.Runtime.CameraViewMode.Interior ||
+					 camera.CurrentMode == OpenBveApi.Runtime.CameraViewMode.InteriorLookAhead))
+				{
+					snapshot.ReferenceCamera = new double[]
+					{
+						camera.AbsolutePosition.X, camera.AbsolutePosition.Y, camera.AbsolutePosition.Z,
+						camera.AbsoluteDirection.X, camera.AbsoluteDirection.Y, camera.AbsoluteDirection.Z,
+						camera.AbsoluteUp.X, camera.AbsoluteUp.Y, camera.AbsoluteUp.Z
+					};
+				}
+
+				// The state captured when these objects were placed; the train may have moved since.
+				TrainManager.PlayerTrainState reference;
+				lock (StateLock)
+				{
+					reference = latestTrainState;
+				}
+				if (reference != null)
+				{
+					snapshot.ReferenceTransform = new double[]
+					{
+						reference.WorldX, reference.WorldY, reference.WorldZ,
+						reference.DirectionX, reference.DirectionY, reference.DirectionZ,
+						reference.UpX, reference.UpY, reference.UpZ
+					};
+				}
 
 				return new IpcResponse
 				{
@@ -1863,6 +2035,17 @@ namespace OpenBve
 			}
 		}
 
+		private static bool IsStaticElement(AnimatedObject e)
+		{
+			return (e.States == null || e.States.Length <= 1) && !e.isTimeTableObject &&
+				e.StateFunction == null && e.ColorFunction == null && e.LEDFunction == null &&
+				e.TrackFollowerFunction == null &&
+				e.ScaleXFunction == null && e.ScaleYFunction == null && e.ScaleZFunction == null &&
+				e.TranslateXFunction == null && e.TranslateYFunction == null && e.TranslateZFunction == null &&
+				e.RotateXFunction == null && e.RotateYFunction == null && e.RotateZFunction == null &&
+				e.TextureShiftXFunction == null && e.TextureShiftYFunction == null;
+		}
+
 		private static void AddGroupObjects(
 			List<ObjectState> result,
 			HashSet<ObjectState> interiorObjects,
@@ -1888,6 +2071,15 @@ namespace OpenBve
 					state.Prototype.Mesh != null)
 				{
 					result.Add(state);
+
+					if (isInterior && IsStaticElement(element))
+					{
+						StaticCabObjects.Add(state);
+					}
+					else
+					{
+						StaticCabObjects.Remove(state);
+					}
 
 					if (isInterior)
 					{
@@ -1939,6 +2131,52 @@ namespace OpenBve
 					stableInstanceIds.Add(state, currentInstanceId);
 				}
 
+				if (ReferenceEquals(stableInstanceIds, TrainInstanceIds))
+				{
+					if (result.ActiveInstanceIds == null)
+					{
+						result.ActiveInstanceIds = new List<int>();
+					}
+					result.ActiveInstanceIds.Add(currentInstanceId);
+
+					// A camera-placed (2D) cab moves with the view, so none of it is static there.
+					var restriction = Program.Renderer.Camera.CurrentRestriction;
+					bool carFixed =
+						restriction == OpenBveApi.Graphics.CameraRestrictionMode.NotAvailable ||
+						restriction == OpenBveApi.Graphics.CameraRestrictionMode.Restricted3D;
+					var mode = Program.Renderer.Camera.CurrentMode;
+					bool hiddenExterior =
+						(mode == OpenBveApi.Runtime.CameraViewMode.Interior ||
+						 mode == OpenBveApi.Runtime.CameraViewMode.InteriorLookAhead) &&
+						(interiorObjects == null || !interiorObjects.Contains(state));
+					if (hiddenExterior || carFixed && StaticCabObjects.Contains(state))
+					{
+						int blend = (int)state.DaytimeNighttimeBlend;
+						if (SentStaticCab.TryGetValue(state, out int sentBlend) && sentBlend == blend)
+						{
+							continue;
+						}
+						SentStaticCab[state] = blend;
+					}
+					else
+					{
+						SentStaticCab.Remove(state);
+					}
+				}
+
+				if (ReferenceEquals(stableInstanceIds, DynamicInstanceIds))
+				{
+					if (result.ActiveInstanceIds == null)
+					{
+						result.ActiveInstanceIds = new List<int>();
+					}
+					result.ActiveInstanceIds.Add(currentInstanceId);
+					if (SceneryUnchanged(state, currentInstanceId))
+					{
+						continue;
+					}
+				}
+
 				StaticObject prototype = state.Prototype;
 int meshId;
 
@@ -1948,11 +2186,14 @@ int meshId;
 					MeshIds.Add(prototype, meshId);
 				}
 
-				// Mesh definitions belong in each snapshot payload, not only the
-				// first snapshot that encounters a prototype. This keeps snapshots
-				// independently importable if an earlier response was superseded.
+				// The Unreal importer caches definitions by meshId for the whole connection,
+				// so each is sent once. Resending them made snapshots tens of megabytes.
 				if (includedMeshDefinitionIds.Add(meshId) &&
-					(!SendMeshDefinitionsOnce || SentMeshIds.Add(meshId)))
+					(ReferenceEquals(stableInstanceIds, TrainInstanceIds)
+						? SentTrainMeshIds.Add(meshId)
+						: ReferenceEquals(stableInstanceIds, DynamicInstanceIds)
+						? SentDynamicMeshIds.Add(meshId)
+						: !SendMeshDefinitionsOnce || SentMeshIds.Add(meshId)))
 				{
 					var mesh = prototype.Mesh;
 	var meshData = new StaticMeshData
@@ -2044,6 +2285,9 @@ var matrix = state.ModelMatrix;
                {
 	InstanceId = currentInstanceId,
 	MeshId = meshId,
+TextureOffset = state.TextureTranslation.Row3.X == 0.0 && state.TextureTranslation.Row3.Y == 0.0
+	? null
+	: new double[] { state.TextureTranslation.Row3.X, state.TextureTranslation.Row3.Y },
 WorldPosition = new[] { state.WorldPosition.X, state.WorldPosition.Y, state.WorldPosition.Z },
 ModelMatrix = new[] {
                        matrix.Row0.X, matrix.Row0.Y, matrix.Row0.Z, matrix.Row0.W,
@@ -2104,6 +2348,10 @@ IsInterior =
 			TrainInstanceIds.Clear();
 			NextTrainInstanceId = 0;
 			SentMeshIds.Clear();
+					SentTrainMeshIds.Clear();
+					SentStaticCab.Clear();
+					SentDynamic.Clear();
+					SentDynamicMeshIds.Clear();
 		}
 
 		private static T Deserialize<T>(string json)
