@@ -1,0 +1,16 @@
+C:\Users\jason\Downloads\OpenBVE-1.14.1.4\bin_debug\Route.CsvRw.dll.config
+C:\Users\jason\Downloads\OpenBVE-1.14.1.4\bin_debug\Route.CsvRw.dll
+C:\Users\jason\Downloads\OpenBVE-1.14.1.4\bin_debug\Route.CsvRw.pdb
+C:\Users\jason\Downloads\OpenBVE-1.14.1.4\source\Plugins\Route.CsvRw\obj\Debug\Route.CsvRw.csproj.AssemblyReference.cache
+C:\Users\jason\Downloads\OpenBVE-1.14.1.4\source\Plugins\Route.CsvRw\obj\Debug\Route.CsvRw.csproj.CoreCompileInputs.cache
+C:\Users\jason\Downloads\OpenBVE-1.14.1.4\source\Plugins\Route.CsvRw\obj\Debug\Route.Cs.BDE90EF7.Up2Date
+C:\Users\jason\Downloads\OpenBVE-1.14.1.4\source\Plugins\Route.CsvRw\obj\Debug\Route.CsvRw.dll
+C:\Users\jason\Downloads\OpenBVE-1.14.1.4\source\Plugins\Route.CsvRw\obj\Debug\Route.CsvRw.pdb
+C:\Users\jason\Downloads\OpenBVEMigration_M1\OpenBVE-1.14.1.4\bin_debug\Route.CsvRw.dll.config
+C:\Users\jason\Downloads\OpenBVEMigration_M1\OpenBVE-1.14.1.4\bin_debug\Route.CsvRw.dll
+C:\Users\jason\Downloads\OpenBVEMigration_M1\OpenBVE-1.14.1.4\bin_debug\Route.CsvRw.pdb
+C:\Users\jason\Downloads\OpenBVEMigration_M1\OpenBVE-1.14.1.4\source\Plugins\Route.CsvRw\obj\Debug\Route.CsvRw.csproj.AssemblyReference.cache
+C:\Users\jason\Downloads\OpenBVEMigration_M1\OpenBVE-1.14.1.4\source\Plugins\Route.CsvRw\obj\Debug\Route.CsvRw.csproj.CoreCompileInputs.cache
+C:\Users\jason\Downloads\OpenBVEMigration_M1\OpenBVE-1.14.1.4\source\Plugins\Route.CsvRw\obj\Debug\Route.Cs.BDE90EF7.Up2Date
+C:\Users\jason\Downloads\OpenBVEMigration_M1\OpenBVE-1.14.1.4\source\Plugins\Route.CsvRw\obj\Debug\Route.CsvRw.dll
+C:\Users\jason\Downloads\OpenBVEMigration_M1\OpenBVE-1.14.1.4\source\Plugins\Route.CsvRw\obj\Debug\Route.CsvRw.pdb
