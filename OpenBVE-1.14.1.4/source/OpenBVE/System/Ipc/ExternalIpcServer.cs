@@ -1570,6 +1570,7 @@ namespace OpenBve
 			[DataMember(Name = "lightDirection")] public double[] LightDirection { get; set; }
 			[DataMember(Name = "lightColor")] public int[] LightColor { get; set; }
 			[DataMember(Name = "ambientLightColor")] public int[] AmbientLightColor { get; set; }
+		[DataMember(Name = "ambientLightIntensity")] public double AmbientLightIntensity { get; set; }
 			[DataMember(Name = "backgroundTextureId")] public string BackgroundTextureId { get; set; }
 			[DataMember(Name = "backgroundWidth")] public int BackgroundWidth { get; set; }
 			[DataMember(Name = "backgroundHeight")] public int BackgroundHeight { get; set; }
@@ -1704,7 +1705,8 @@ namespace OpenBve
 					route.Atmosphere.AmbientLightColor.R,
 					route.Atmosphere.AmbientLightColor.G,
 					route.Atmosphere.AmbientLightColor.B
-				}
+				},
+				AmbientLightIntensity = route.Atmosphere.AmbientLightIntensity
 			};
 
 			// Image backgrounds only; 3D background objects are not exported.
