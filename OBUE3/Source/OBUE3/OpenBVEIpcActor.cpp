@@ -21,6 +21,127 @@
 // Background IPC worker
 // ============================================================
 
+#if PLATFORM_WINDOWS
+// Repeats one request on its own pipe, so other transfers never delay it.
+class FOpenBVEChannelWorker : public FRunnable
+{
+public:
+    FOpenBVEChannelWorker(FThreadSafeBool& InStop, const wchar_t* InPipeName, const char* InRequest,
+        const TCHAR* InLabel, double InPeriod, TFunction<bool()> InCanSend, TFunction<void(FString&&)> InOnResponse)
+        : bStop(InStop), PipeName(InPipeName), Request(InRequest), Label(InLabel), Period(InPeriod),
+          CanSend(MoveTemp(InCanSend)), OnResponse(MoveTemp(InOnResponse))
+    {
+    }
+
+    virtual uint32 Run() override
+    {
+        HANDLE Pipe = INVALID_HANDLE_VALUE;
+        double ReportStart = FPlatformTime::Seconds();
+        double Slowest = 0.0;
+        int32 Count = 0;
+
+        while (!bStop)
+        {
+            if (!CanSend())
+            {
+                FPlatformProcess::Sleep(0.002f);
+                continue;
+            }
+            if (Pipe == INVALID_HANDLE_VALUE)
+            {
+                Pipe = CreateFileW(PipeName,
+                    GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+                if (Pipe == INVALID_HANDLE_VALUE)
+                {
+                    FPlatformProcess::Sleep(0.5f);
+                    continue;
+                }
+            }
+
+            const double Start = FPlatformTime::Seconds();
+            FString Response;
+            if (!Exchange(Pipe, Response))
+            {
+                CloseHandle(Pipe);
+                Pipe = INVALID_HANDLE_VALUE;
+                FPlatformProcess::Sleep(0.1f);
+                continue;
+            }
+            OnResponse(MoveTemp(Response));
+
+            const double Now = FPlatformTime::Seconds();
+            Slowest = FMath::Max(Slowest, Now - Start);
+            ++Count;
+            if (Now - ReportStart >= 5.0)
+            {
+                UE_LOG(LogTemp, Display, TEXT("[OpenBVE IPC PERF] %s | %.1f per s | slowest %.1f ms"),
+                    Label, Count / (Now - ReportStart), Slowest * 1000.0);
+                ReportStart = Now;
+                Slowest = 0.0;
+                Count = 0;
+            }
+            FPlatformProcess::Sleep(static_cast<float>(FMath::Max(0.001, Start + Period - FPlatformTime::Seconds())));
+        }
+
+        if (Pipe != INVALID_HANDLE_VALUE)
+        {
+            CloseHandle(Pipe);
+        }
+        return 0;
+    }
+
+private:
+    bool Exchange(HANDLE Pipe, FString& OutResponse)
+    {
+        const DWORD Length = static_cast<DWORD>(strlen(Request));
+        DWORD Written = 0;
+        if (!WriteFile(Pipe, Request, Length, &Written, nullptr) || Written != Length)
+        {
+            return false;
+        }
+
+        TArray<char> Bytes;
+        const double Deadline = FPlatformTime::Seconds() + 15.0;
+        while (!bStop && FPlatformTime::Seconds() < Deadline)
+        {
+            DWORD Available = 0;
+            if (!PeekNamedPipe(Pipe, nullptr, 0, nullptr, &Available, nullptr))
+            {
+                return false;
+            }
+            if (Available == 0)
+            {
+                FPlatformProcess::Sleep(0.001f);
+                continue;
+            }
+            char Buffer[16 * 1024];
+            DWORD Read = 0;
+            if (!ReadFile(Pipe, Buffer, FMath::Min<DWORD>(Available, sizeof(Buffer)), &Read, nullptr) || Read == 0)
+            {
+                return false;
+            }
+            Bytes.Append(Buffer, Read);
+            if (Bytes.Last() == '\n')
+            {
+                Bytes.Add('\0');
+                OutResponse = UTF8_TO_TCHAR(Bytes.GetData());
+                OutResponse.TrimEndInline();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    FThreadSafeBool& bStop;
+    const wchar_t* PipeName;
+    const char* Request;
+    const TCHAR* Label;
+    double Period;
+    TFunction<bool()> CanSend;
+    TFunction<void(FString&&)> OnResponse;
+};
+#endif
+
 class FOpenBVEIpcWorker : public FRunnable
 {
 public:
@@ -34,6 +155,27 @@ public:
     virtual uint32 Run() override
     {
 #if PLATFORM_WINDOWS
+        FOpenBVEChannelWorker StateWorker(bStopRequested,
+            L"\\\\.\\pipe\\OpenBVE.Unreal.State", "{\"type\":\"getState\"}\n", TEXT("getState"), 0.008,
+            [this]() { return bInitialSnapshotLoadingComplete.load(std::memory_order_acquire); },
+            [this](FString&& Response) { ResponseQueue.Enqueue(MoveTemp(Response)); });
+        TUniquePtr<FRunnableThread> StateThread(
+            FRunnableThread::Create(&StateWorker, TEXT("OpenBVEStateWorker")));
+
+        FOpenBVEChannelWorker DynamicWorker(bStopRequested,
+            L"\\\\.\\pipe\\OpenBVE.Unreal.Dynamic", "{\"type\":\"getDynamicObjectSnapshot\"}\n",
+            TEXT("getDynamicObjectSnapshot"), 1.0 / 30.0,
+            [this]() { return bInitialSnapshotLoadingComplete.load(std::memory_order_acquire) && !bDynamicPending; },
+            [this](FString&& Response)
+            {
+                // Set first: the game thread may finish importing immediately after the enqueue.
+                bDynamicPending = true;
+                DynamicObjectSnapshotQueue.Enqueue(
+                    MakeShared<FString, ESPMode::ThreadSafe>(MoveTemp(Response)));
+            });
+        TUniquePtr<FRunnableThread> DynamicThread(
+            FRunnableThread::Create(&DynamicWorker, TEXT("OpenBVEDynamicWorker")));
+
         double LastTextureTelemetryTime = FPlatformTime::Seconds();
         int64 TotalTextureRequestsSent = 0;
         int64 TotalTextureResponseCharacters = 0;
@@ -82,6 +224,9 @@ public:
             }
 
             bool bReconnectRequested = false;
+            // Bulk requests share this pipe with getState, so limit how often they run.
+            double LastStaticRefresh = FPlatformTime::Seconds();
+            double LastTrainRefresh = 0.0;
 
             while (!bStopRequested && !bReconnectRequested)
             {
@@ -116,26 +261,7 @@ public:
                 // synchronous, so a texture or snapshot request can still delay the
                 // next sample while it is in flight; do not let a queued texture batch
                 // prevent the newest available train state from being requested.
-                double StateRequestMs = 0.0;
-                if (bInitialSnapshotLoadingComplete.load(std::memory_order_acquire))
-                {
-                    const double StateRequestStartSeconds = FPlatformTime::Seconds();
-                    FString StateResponse;
-                    if (!SendRequest("{\"type\":\"getState\"}\n", StateResponse, 15.0))
-                    {
-                        if (!bStopRequested)
-                        {
-                            UE_LOG(LogTemp, Error,
-                                TEXT("[OpenBVE IPC] State request failed; reconnecting."));
-                            bReconnectRequested = true;
-                        }
-                        break;
-                    }
-
-                    ResponseQueue.Enqueue(MoveTemp(StateResponse));
-                    StateRequestMs =
-                        (FPlatformTime::Seconds() - StateRequestStartSeconds) * 1000.0;
-                }
+                const double StateRequestMs = 0.0; // State now has its own pipe and thread.
 
                 // Service at most one texture request between state samples.
                 // This bounds queue-induced delay without changing texture retry handling.
@@ -188,9 +314,11 @@ public:
                 const bool bTrainSnapshotDeferred =
                     TextureRequestsThisCycle > 0 || bTextureQueueHasPendingRequests;
 
-                if (!bTrainSnapshotDeferred && !bTrainPending)
+                if (!bTrainSnapshotDeferred && !bTrainPending &&
+                    FPlatformTime::Seconds() - LastTrainRefresh >= 1.0 / 30.0)
                 {
                     FString TrainSnapshotResponse;
+                    LastTrainRefresh = FPlatformTime::Seconds();
                     if (SendRequest(
                         "{\"type\":\"getTrainObjectSnapshot\"}\n",
                         TrainSnapshotResponse,
@@ -221,8 +349,10 @@ public:
                 // Stable instance IDs let Unreal update existing components rather than duplicate them.
                 if (bInitialSnapshotLoadingComplete.load(std::memory_order_acquire) &&
                     !bTrainSnapshotDeferred &&
-                    !bStaticPending)
+                    !bStaticPending &&
+                    FPlatformTime::Seconds() - LastStaticRefresh >= 5.0)
                 {
+                    LastStaticRefresh = FPlatformTime::Seconds();
                     FString RefreshedStaticSnapshot;
                     if (!SendRequest("{\"type\":\"getStaticObjectSnapshot\"}\n",
                         RefreshedStaticSnapshot, 120.0))
@@ -238,29 +368,6 @@ public:
                     StaticObjectSnapshotQueue.Enqueue(
                         MakeShared<FString, ESPMode::ThreadSafe>(MoveTemp(RefreshedStaticSnapshot)));
                     bStaticPending = true;
-                }
-
-                // Poll dynamic scenery separately from the large static snapshot.
-                // Defer while texture traffic is using the single IPC pipe.
-                if (bInitialSnapshotLoadingComplete.load(std::memory_order_acquire) &&
-                    !bTrainSnapshotDeferred &&
-                    !bDynamicPending)
-                {
-                    FString DynamicSnapshotResponse;
-                    if (!SendRequest("{\"type\":\"getDynamicObjectSnapshot\"}\n",
-                        DynamicSnapshotResponse, 30.0))
-                    {
-                        if (!bStopRequested)
-                        {
-                            UE_LOG(LogTemp, Warning,
-                                TEXT("[OpenBVE IPC] Dynamic scenery snapshot request failed; reconnecting."));
-                            bReconnectRequested = true;
-                        }
-                        break;
-                    }
-                    DynamicObjectSnapshotQueue.Enqueue(
-                        MakeShared<FString, ESPMode::ThreadSafe>(MoveTemp(DynamicSnapshotResponse)));
-                    bDynamicPending = true;
                 }
 
                 const double TelemetryTime = FPlatformTime::Seconds();
@@ -1236,11 +1343,11 @@ bool AOpenBVEIpcActor::ParseStateResponse(
     State->TryGetNumberField(TEXT("upY"), UpY);
     State->TryGetNumberField(TEXT("upZ"), UpZ);
 
-    UE_LOG(LogTemp, Log,
+    UE_LOG(LogTemp, Verbose,
         TEXT("[OpenBVE IPC] World Position: X=%.3f Y=%.3f Z=%.3f | Track=%d"),
         WorldX, WorldY, WorldZ, TrackIndex);
 
-    UE_LOG(LogTemp, Log,
+    UE_LOG(LogTemp, Verbose,
         TEXT("[OpenBVE IPC] Direction: X=%.3f Y=%.3f Z=%.3f"),
         DirectionX, DirectionY, DirectionZ);
 
@@ -1330,7 +1437,7 @@ bool AOpenBVEIpcActor::ParseStateResponse(
 
     UE_LOG(
         LogTemp,
-        Log,
+        Verbose,
         TEXT("[OpenBVE] Parsed %d car states"),
         Cars.Num()
     );

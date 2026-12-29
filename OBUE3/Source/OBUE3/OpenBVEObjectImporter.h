@@ -245,6 +245,9 @@ private:
     TArray<TObjectPtr<UProceduralMeshComponent>> ImportedDynamicComponents;
     TMap<int32, TObjectPtr<UProceduralMeshComponent>> ImportedDynamicComponentsByInstanceId;
     TMap<int32, int32> DynamicInstanceMeshIds;
+    TMap<int32, int32> TrainInstanceMeshIds;
+    // UV offset already added to each component's vertices (TextureShiftX/YFunction).
+    TMap<TWeakObjectPtr<UProceduralMeshComponent>, FVector2D> AppliedTextureShift;
 
     FVector ConvertOpenBVEPosition(const FVector& Value) const;
     FVector ConvertOpenBVENormal(const FVector& Value) const;

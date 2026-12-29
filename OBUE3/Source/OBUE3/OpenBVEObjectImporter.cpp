@@ -21,6 +21,8 @@
 #include "Misc/Paths.h"
 #include "HAL/PlatformTime.h"
 #include "Async/Async.h"
+#include "Math/RotationMatrix.h"
+#include "Math/ScaleMatrix.h"
 
 namespace
 {
@@ -677,15 +679,6 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
             const bool bShouldBeVisible =
                 bIsInteriorCamera ? bIsInteriorComponent : !bIsInteriorComponent;
 
-            // Cab geometry remains in world space and must not inherit camera motion.
-            // Detach any component left attached by an earlier implementation.
-            if (bIsInteriorComponent && IsValid(InteriorCameraActor) &&
-                Component->GetAttachParent() == InteriorCameraActor->GetRootComponent())
-            {
-                Component->DetachFromComponent(
-                    FDetachmentTransformRules::KeepWorldTransform);
-            }
-
             // Avoid redundant visibility changes, which can enqueue render-state work.
             if (Component->IsVisible() != bShouldBeVisible)
             {
@@ -760,7 +753,7 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
 
                 UE_LOG(
                     LogTemp,
-                    Warning,
+                    Verbose,
                     TEXT("[OpenBVE Interior Geometry] Component=%s | Parent=%s | Relative=%s | World=%s | LocalMin=%s | LocalMax=%s | Sections=%d"),
                     *InteriorComponent->GetName(),
                     *GetNameSafe(InteriorComponent->GetAttachParent()),
@@ -778,7 +771,7 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
                     {
                         UE_LOG(
                             LogTemp,
-                            Warning,
+                            Verbose,
                             TEXT("[OpenBVE Interior Vertex] Component=%s | Section=0 | Vertex=%d | LocalPosition=%s"),
                             *InteriorComponent->GetName(),
                             VertexIndex,
@@ -1286,6 +1279,7 @@ void AOpenBVEObjectImporter::ClearImportedObjects()
     ImportedDynamicComponents.Reset();
     ImportedDynamicComponentsByInstanceId.Reset();
     DynamicInstanceMeshIds.Reset();
+    TrainInstanceMeshIds.Reset();
     ImportedTrainInteriorComponents.Reset();
     ImportedTrainComponentsByInstanceId.Reset();
 
@@ -1714,7 +1708,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
     UE_LOG(
         LogTemp,
-        Warning,
+        Verbose,
         TEXT("[OpenBVE Interior Trace] TrainSnapshot=%d | Root trainObjects=%d | Snapshot instances=%d | Instance count=%d"),
         bTrainSnapshot ? 1 : 0,
         Root.IsValid() && Root->HasField(TEXT("trainObjects")) ? 1 : 0,
@@ -1791,7 +1785,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             ++NewMeshDefinitionCount;
         }
 
-        // Mesh definitions are stable within an exporter session. Keep the
+         // Mesh definitions are stable within an exporter session. Keep the
         // first definition and avoid replacing an existing shared JSON object,
         // which can recursively destroy the previous object and its nested data.
         if (!bMeshAlreadyCached)
@@ -2110,7 +2104,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             {
                 UE_LOG(
                     LogTemp,
-                    Warning,
+                    Verbose,
                     TEXT("[OpenBVE DayNight Debug] Instance=%d | Blend=%f"),
                     static_cast<int32>(InstanceIdNumber),
                     DaytimeNighttimeBlend
@@ -2146,9 +2140,11 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         // An animated object may switch its current state to a different prototype
         // while retaining the same ObjectState identity. Rebuild its component
         // when the mesh ID changes; a transform-only update would leave stale geometry.
-        if (bDynamicSnapshot)
+        TMap<int32, int32>& InstanceMeshIds =
+            bTrainSnapshot ? TrainInstanceMeshIds : DynamicInstanceMeshIds;
+        if (bDynamicSnapshot || bTrainSnapshot)
         {
-            if (int32* PreviousMeshId = DynamicInstanceMeshIds.Find(InstanceId))
+            if (int32* PreviousMeshId = InstanceMeshIds.Find(InstanceId))
             {
                 if (*PreviousMeshId != static_cast<int32>(MeshIdNumber))
                 {
@@ -2159,10 +2155,14 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         {
                             Old->Get()->DestroyComponent();
                             TargetComponents.Remove(Old->Get());
+                            if (bTrainSnapshot)
+                            {
+                                ImportedTrainInteriorComponents.Remove(Old->Get());
+                            }
                         }
                     }
                     TargetComponentsByInstanceId.Remove(InstanceId);
-                    DynamicInstanceMeshIds.Remove(InstanceId);
+                    InstanceMeshIds.Remove(InstanceId);
                 }
             }
         }
@@ -2347,7 +2347,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                             : 0;
                         UE_LOG(
                             LogTemp,
-                            Warning,
+                            Verbose,
                             TEXT("[OpenBVE Interior Axis Target] Path=Update Instance=%d Mesh=%d TrainSnapshot=%d Interior=%d AnimatedMatrixField=%d AnimatedMatrixValues=%d MetadataRead=%d Failure=%s"),
                             InstanceId,
                             static_cast<int32>(MeshIdNumber),
@@ -2799,7 +2799,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
                 UE_LOG(
                     LogTemp,
-                    Display,
+                    Verbose,
                     TEXT("[OpenBVE Emissive Detection] Mesh %d | Material %d | Flag: %s | NonBlackColor: %s | IsEmissive: %s"),
                     static_cast<int32>(MeshIdNumber),
                     MaterialIndex,
@@ -2927,6 +2927,24 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                     ParentMaterial = TexturedMaterialTemplate.Get();
                 }
 
+                // Dithered masking suits cut-outs only. Where much of a texture is partly
+                // see-through it shows as dots, so blend those instead.
+                if (bUseTextureAlpha && (bHasMaterialAlpha ||
+                    TexturePixels->SemiTransparentPixelCount >
+                    static_cast<int64>(TexturePixels->Width) * TexturePixels->Height / 20))
+                {
+                    if (ParentMaterial == MaskedDitherMaterialTemplate.Get() &&
+                        IsValid(TranslucentMaterialTemplate))
+                    {
+                        ParentMaterial = TranslucentMaterialTemplate.Get();
+                    }
+                    else if (ParentMaterial == MaskedUnlitMaterialTemplate.Get() &&
+                        IsValid(TranslucentUnlitMaterialTemplate))
+                    {
+                        ParentMaterial = TranslucentUnlitMaterialTemplate.Get();
+                    }
+                }
+
                 if (!IsValid(ParentMaterial))
                 {
                     ParentMaterial = UMaterial::GetDefaultMaterial(MD_Surface);
@@ -2943,7 +2961,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
                 UE_LOG(
                     LogTemp,
-                    Display,
+                    Verbose,
                     TEXT("[OpenBVE Material Selection] Mesh %d | Material %d | Train: %s | DayTexture: %s | NightTexture: %s | DayDecoded: %s | AlphaKnown: %s | Alpha: Opaque=%d Transparent=%d Semi=%d | Emissive: %s | TextureAlpha: %s | MaterialAlpha: %s | Template: %s"),
                     static_cast<int32>(MeshIdNumber),
                     MaterialIndex,
@@ -3004,7 +3022,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                     {
                         UE_LOG(
                             LogTemp,
-                            Display,
+                            Verbose,
                             TEXT("[OpenBVE Emissive] Mesh %d | Material %d | RGBA: %d, %d, %d, %d"),
                             static_cast<int32>(MeshIdNumber),
                             MaterialIndex,
@@ -3085,7 +3103,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                                     DayTexture->Get());
                                 UE_LOG(
                                     LogTemp,
-                                    Display,
+                                    Verbose,
                                     TEXT("[OpenBVE Materials] Applied daytime texture %s as nighttime fallback immediately."),
                                     *DaytimeTextureId);
                             }
@@ -3162,7 +3180,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
                             UE_LOG(
                                 LogTemp,
-                                Display,
+                                Verbose,
                                 TEXT("[OpenBVE Emissive Detection] Component Mesh %d | Material %d | Flag: %s | NonBlackColor: %s | IsEmissive: %s"),
                                 static_cast<int32>(CurrentMeshId),
                                 MaterialIndex,
@@ -3220,7 +3238,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                                             DayTexture->Get());
                                         UE_LOG(
                                             LogTemp,
-                                            Display,
+                                            Verbose,
                                             TEXT("[OpenBVE Materials] Applied daytime texture %s as nighttime fallback immediately."),
                                             *DaytimeTextureId);
                                     }
@@ -3284,7 +3302,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         {
             UE_LOG(
                 LogTemp,
-                Warning,
+                Verbose,
                 TEXT("[OpenBVE Orientation Debug] Instance=%d Mesh=%d | "
                     "Row0: %.3f %.3f %.3f %.3f | "
                     "Row1: %.3f %.3f %.3f %.3f | "
@@ -3312,7 +3330,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
             UE_LOG(
                 LogTemp,
-                Warning,
+                Verbose,
                 TEXT("[OpenBVE Position Debug] Instance=%d Mesh=%d | "
                     "WorldPosition=(%.3f, %.3f, %.3f) | "
                     "MatrixTranslation=(%.3f, %.3f, %.3f)"),
@@ -3443,7 +3461,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
                 UE_LOG(
                     LogTemp,
-                    Warning,
+                    Verbose,
                     TEXT("[OpenBVE Interior Axis Target] Path=Create Instance=%d Mesh=%d TrainSnapshot=%d Interior=%d AnimatedMetadata=%d AdditionalCorrection=0 Failure=%s"),
                     static_cast<int32>(InstanceIdNumber),
                     static_cast<int32>(MeshIdNumber),
@@ -3548,9 +3566,9 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         TargetComponentsByInstanceId.Add(
             static_cast<int32>(InstanceIdNumber),
             ProcMesh);
-        if (bDynamicSnapshot)
+        if (bDynamicSnapshot || bTrainSnapshot)
         {
-            DynamicInstanceMeshIds.Add(
+            (bTrainSnapshot ? TrainInstanceMeshIds : DynamicInstanceMeshIds).Add(
                 static_cast<int32>(InstanceIdNumber),
                 CurrentMeshId);
         }
@@ -3559,12 +3577,192 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         ++ImportedInstanceCount;
     }
 
+    // Cab parts placed by this snapshot; unchanged static parts keep their offset.
+    TArray<UProceduralMeshComponent*> PlacedCabParts;
+
+    // Place every train part with OpenBVE's full ModelMatrix (scale, animation,
+    // the part's own offset, car orientation and position), as its renderer does.
+    if (bTrainSnapshot)
+    {
+        const double Side = bInvertOpenBVEHorizontalAxis ? -1.0 : 1.0;
+        // Row vectors: OpenBVE (X,Y,Z) -> Unreal (Z, Side*X, Y).
+        const FMatrix Axes(
+            FPlane(0, Side, 0, 0),
+            FPlane(0, 0, 1, 0),
+            FPlane(1, 0, 0, 0),
+            FPlane(0, 0, 0, 1));
+        // OpenBVE's shader and matrices negate Z.
+        const FMatrix FlipZ = FScaleMatrix(FVector(1.0, 1.0, -1.0));
+
+        for (const TSharedPtr<FJsonValue>& Value : *InstanceArray)
+        {
+            const TSharedPtr<FJsonObject>* Item = nullptr;
+            const TArray<TSharedPtr<FJsonValue>>* M = nullptr;
+            double Id = INDEX_NONE;
+            if (!Value.IsValid() || !Value->TryGetObject(Item) ||
+                !(*Item)->TryGetNumberField(TEXT("instanceId"), Id) ||
+                !(*Item)->TryGetArrayField(TEXT("modelMatrix"), M) || M->Num() < 16)
+            {
+                continue;
+            }
+            TObjectPtr<UProceduralMeshComponent>* Found =
+                TargetComponentsByInstanceId.Find(static_cast<int32>(Id));
+            if (!Found || !IsValid(Found->Get()))
+            {
+                continue;
+            }
+
+            FMatrix Source = FMatrix::Identity;
+            for (int32 Row = 0; Row < 3; ++Row)
+            {
+                for (int32 Column = 0; Column < 3; ++Column)
+                {
+                    Source.M[Row][Column] = (*M)[Row * 4 + Column]->AsNumber();
+                }
+            }
+            FMatrix World = Axes.GetTransposed() * FlipZ * Source * FlipZ * Axes;
+            World.SetOrigin(ConvertOpenBVEPosition(FVector(
+                (*M)[12]->AsNumber(), (*M)[13]->AsNumber(), -(*M)[14]->AsNumber())));
+            (*Found)->SetWorldTransform(FTransform(World));
+            if (ImportedTrainInteriorComponents.Contains(Found->Get()))
+            {
+                PlacedCabParts.Add(Found->Get());
+            }
+
+            // Apply cab/exterior visibility now, so rebuilt parts do not flash.
+            bool bInteriorPart = false;
+            (*Item)->TryGetBoolField(TEXT("isInterior"), bInteriorPart);
+            if (IsValid(IpcActor) && IpcActor->CameraState.bInteriorModeValid)
+            {
+                (*Found)->SetVisibility(IpcActor->CameraState.bIsInterior == bInteriorPart, true);
+            }
+        }
+    }
+
+    // OpenBVE builds this kind of cab from the camera, so hold it rigidly to the
+    // camera between snapshots. Without this it lags, then jumps back.
+    const TArray<TSharedPtr<FJsonValue>>* CameraRef = nullptr;
+    if (bTrainSnapshot && IsValid(InteriorCameraActor) &&
+        IsValid(InteriorCameraActor->GetRootComponent()) &&
+        Snapshot->TryGetArrayField(TEXT("referenceCamera"), CameraRef) && CameraRef->Num() == 9)
+    {
+        auto ReadVector = [CameraRef](int32 First)
+        {
+            return FVector((*CameraRef)[First]->AsNumber(), (*CameraRef)[First + 1]->AsNumber(), (*CameraRef)[First + 2]->AsNumber());
+        };
+        const FTransform CameraAtSnapshot(
+            FRotationMatrix::MakeFromXZ(
+                ConvertOpenBVENormal(ReadVector(3)),
+                ConvertOpenBVENormal(ReadVector(6))).ToQuat(),
+            ConvertOpenBVEPosition(ReadVector(0)));
+
+        USceneComponent* CameraRoot = InteriorCameraActor->GetRootComponent();
+        for (UProceduralMeshComponent* Component : PlacedCabParts)
+        {
+            if (!IsValid(Component))
+            {
+                continue;
+            }
+            const FTransform Relative =
+                Component->GetComponentTransform().GetRelativeTransform(CameraAtSnapshot);
+            Component->AttachToComponent(CameraRoot, FAttachmentTransformRules::KeepWorldTransform);
+            Component->SetRelativeTransform(Relative);
+        }
+    }
+
+    // Cab poses in the snapshot are world poses at the moment OpenBVE built it.
+    // The train has moved since, so convert them to offsets from the train
+    // as it was at that same moment.
+    const TArray<TSharedPtr<FJsonValue>>* Ref = nullptr;
+    if (bTrainSnapshot && IsValid(TrainActor) && IsValid(TrainActor->GetRootComponent()) &&
+        Snapshot->TryGetArrayField(TEXT("referenceTransform"), Ref) && Ref->Num() == 9)
+    {
+        auto ReadVector = [Ref](int32 First)
+        {
+            return FVector((*Ref)[First]->AsNumber(), (*Ref)[First + 1]->AsNumber(), (*Ref)[First + 2]->AsNumber());
+        };
+        const FTransform TrainAtSnapshot(
+            FRotationMatrix::MakeFromXZ(
+                ConvertOpenBVENormal(ReadVector(3)),
+                ConvertOpenBVENormal(ReadVector(6))).ToQuat(),
+            ConvertOpenBVEPosition(ReadVector(0)));
+
+        for (UProceduralMeshComponent* Component : PlacedCabParts)
+        {
+            if (IsValid(Component) && Component->GetAttachParent() == TrainActor->GetRootComponent())
+            {
+                Component->SetRelativeTransform(
+                    Component->GetComponentTransform().GetRelativeTransform(TrainAtSnapshot));
+            }
+        }
+    }
+
+    // Unchanged parts are left out of instances; they are still alive if listed here.
+    const TArray<TSharedPtr<FJsonValue>>* ActiveIds = nullptr;
+    if (Snapshot->TryGetArrayField(TEXT("activeInstanceIds"), ActiveIds))
+    {
+        for (const TSharedPtr<FJsonValue>& ActiveId : *ActiveIds)
+        {
+            SnapshotInstanceIds.Add(static_cast<int32>(ActiveId->AsNumber()));
+        }
+    }
+
+    // TextureShiftX/YFunction: add the change in offset to the component's UVs.
+    for (const TSharedPtr<FJsonValue>& Value : *InstanceArray)
+    {
+        const TSharedPtr<FJsonObject>* Item = nullptr;
+        double Id = INDEX_NONE;
+        if (!Value.IsValid() || !Value->TryGetObject(Item) ||
+            !(*Item)->TryGetNumberField(TEXT("instanceId"), Id))
+        {
+            continue;
+        }
+        TObjectPtr<UProceduralMeshComponent>* Found =
+            TargetComponentsByInstanceId.Find(static_cast<int32>(Id));
+        if (!Found || !IsValid(Found->Get()))
+        {
+            continue;
+        }
+        UProceduralMeshComponent* Component = Found->Get();
+
+        FVector2D Offset(0.0, 0.0);
+        const TArray<TSharedPtr<FJsonValue>>* Shift = nullptr;
+        if ((*Item)->TryGetArrayField(TEXT("textureOffset"), Shift) && Shift->Num() == 2)
+        {
+            Offset = FVector2D((*Shift)[0]->AsNumber(), (*Shift)[1]->AsNumber());
+        }
+        const FVector2D Delta = Offset - AppliedTextureShift.FindRef(Component);
+        if (Delta.IsNearlyZero(1.e-6))
+        {
+            continue;
+        }
+
+        for (int32 SectionIndex = 0; SectionIndex < Component->GetNumSections(); ++SectionIndex)
+        {
+            const FProcMeshSection* Section = Component->GetProcMeshSection(SectionIndex);
+            if (!Section || Section->ProcVertexBuffer.Num() == 0)
+            {
+                continue;
+            }
+            TArray<FVector> Positions;
+            TArray<FVector2D> ShiftedUVs;
+            for (const FProcMeshVertex& Vertex : Section->ProcVertexBuffer)
+            {
+                Positions.Add(Vertex.Position);
+                ShiftedUVs.Add(Vertex.UV0 + Delta);
+            }
+            Component->UpdateMeshSection(SectionIndex, Positions, TArray<FVector>(), ShiftedUVs,
+                TArray<FColor>(), TArray<FProcMeshTangent>());
+        }
+        AppliedTextureShift.Add(Component, Offset);
+    }
+
     TArray<int32> RemovedInstanceIds;
     if (bTrainSnapshot)
     {
         UE_LOG(
             LogTemp,
-            Warning,
+            Verbose,
             TEXT("[OpenBVE Interior JSON] Fields present: %d | "
                 "Boolean reads successful: %d | True values: %d"),
             InteriorFieldPresentCount,
@@ -3573,7 +3771,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
     }
     UE_LOG(
         LogTemp,
-        Warning,
+        Verbose,
         TEXT("[OpenBVE DayNight Range] %s | Instances=%d | Min=%.1f | Max=%.1f"),
         bTrainSnapshot ? TEXT("TRAIN") : (bDynamicSnapshot ? TEXT("DYNAMIC") : TEXT("SCENERY")),
         DayNightBlendInstanceCount,
@@ -3613,6 +3811,11 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                 DynamicInstanceMeshIds.Remove(InstanceId);
                 TargetComponents.Remove(Component->Get());
             }
+        }
+
+        if (bTrainSnapshot)
+        {
+            TrainInstanceMeshIds.Remove(InstanceId);
         }
 
         TargetComponentsByInstanceId.Remove(InstanceId);
@@ -4289,7 +4492,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
             UE_LOG(
                 LogTemp,
-                Display,
+                Verbose,
                 TEXT("[OpenBVE Materials] Applied texture %s to %d materials."),
                 *TextureId,
                 Materials->Num()
@@ -4320,7 +4523,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
             UE_LOG(
                 LogTemp,
-                Display,
+                Verbose,
                 TEXT("[OpenBVE Materials] Applied daytime fallback as nighttime texture %s to %d materials."),
                 *TextureId,
                 AppliedFallbackCount);
@@ -4358,7 +4561,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
         UE_LOG(
             LogTemp,
-            Display,
+            Verbose,
             TEXT("[OpenBVE Materials] Applied nighttime texture %s to %d materials."),
             *TextureId,
             Materials->Num()

@@ -17,6 +17,12 @@ void AOpenBVECameraActor::BeginPlay()
 {
     Super::BeginPlay();
 
+    // Apply the new state in the same frame it arrives.
+    if (IpcActor)
+    {
+        AddTickPrerequisiteActor(IpcActor);
+    }
+
     if (!IpcActor)
     {
         UE_LOG(
