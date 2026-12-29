@@ -1608,7 +1608,7 @@ namespace OpenBve
 			int currentEventCount = 0;
 			foreach (var element in elements)
 			{
-				if (element?.Events != null)
+				if (element.Events != null)
 				{
 					currentEventCount += element.Events.OfType<RouteManager2.Events.BrightnessChangeEvent>().Count();
 				}
@@ -1617,20 +1617,20 @@ namespace OpenBve
 			bool rebuildCache =
 				!ReferenceEquals(brightnessRoute, route) ||
 				!ReferenceEquals(brightnessSource, elements) ||
-				brightnessElementCount != elements.Count ||
+				brightnessElementCount != elements.Length ||
 				brightnessEventCount != currentEventCount;
 
 			if (rebuildCache)
 			{
 				brightnessRoute = route;
 				brightnessSource = elements;
-				brightnessElementCount = elements.Count;
+				brightnessElementCount = elements.Length;
 				brightnessEventCount = currentEventCount;
 				BrightnessPoints.Clear();
 
 				foreach (var element in elements)
 				{
-					if (element?.Events == null)
+					if (element.Events == null)
 					{
 						continue;
 					}
