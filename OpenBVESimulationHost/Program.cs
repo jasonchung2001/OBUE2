@@ -60,6 +60,17 @@ namespace OpenBVESimulationHost
                     dynamicThread.IsBackground = true;
                     dynamicThread.Start();
 
+                    // So does the player's train snapshot.
+                    var trainThread = new Thread(() =>
+                    {
+                        using (var trainAdapter = new OpenBveSimulationAdapter("OpenBVE.Simulation.Train"))
+                        {
+                            new NamedPipeHost(pipeName + ".Train", trainAdapter).Run(shutdown.Token);
+                        }
+                    });
+                    trainThread.IsBackground = true;
+                    trainThread.Start();
+
                     host.Run(shutdown.Token);
                 }
             }
