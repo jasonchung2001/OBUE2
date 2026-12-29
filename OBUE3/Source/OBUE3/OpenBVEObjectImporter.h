@@ -9,6 +9,7 @@
 class AOpenBVEIpcActor;
 class AOpenBVECameraActor;
 class AOpenBVETrainActor;
+class ASkyLight;
 class UProceduralMeshComponent;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
@@ -264,6 +265,9 @@ private:
 
     UPROPERTY(Transient)
     TObjectPtr<class ADirectionalLight> RouteLight = nullptr;
+
+    UPROPERTY(Transient)
+    TObjectPtr<class ASkyLight> RouteAmbientLight = nullptr;
 
     FString BackgroundKey;
 
