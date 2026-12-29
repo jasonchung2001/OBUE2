@@ -181,19 +181,6 @@ public:
         TUniquePtr<FRunnableThread> DynamicThread(
             FRunnableThread::Create(&DynamicWorker, TEXT("OpenBVEDynamicWorker")));
 
-        FOpenBVEChannelWorker TrainWorker(bStopRequested,
-            L"\\\\.\\pipe\\OpenBVE.Unreal.Train", "{\"type\":\"getTrainObjectSnapshot\"}\n",
-            TEXT("getTrainObjectSnapshot"), 1.0 / 30.0,
-            [this]() { return bInitialSnapshotLoadingComplete.load(std::memory_order_acquire) && !bTrainPending; },
-            [this](FString&& Response)
-            {
-                bTrainPending = true;
-                TrainObjectSnapshotQueue.Enqueue(
-                    MakeShared<FString, ESPMode::ThreadSafe>(MoveTemp(Response)));
-            });
-        TUniquePtr<FRunnableThread> TrainThread(
-            FRunnableThread::Create(&TrainWorker, TEXT("OpenBVETrainWorker")));
-
         double LastTextureTelemetryTime = FPlatformTime::Seconds();
         int64 TotalTextureRequestsSent = 0;
         int64 TotalTextureResponseCharacters = 0;
@@ -332,9 +319,7 @@ public:
                 const bool bTrainSnapshotDeferred =
                     TextureRequestsThisCycle > 0 || bTextureQueueHasPendingRequests;
 
-                // Only the first load uses this pipe; TrainWorker takes over afterwards.
-                if (!bInitialSnapshotLoadingComplete.load(std::memory_order_acquire) &&
-                    !bTrainSnapshotDeferred && !bTrainPending &&
+                if (!bTrainSnapshotDeferred && !bTrainPending &&
                     FPlatformTime::Seconds() - LastTrainRefresh >= 1.0 / 30.0)
                 {
                     FString TrainSnapshotResponse;

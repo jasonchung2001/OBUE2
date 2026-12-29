@@ -346,11 +346,6 @@ void AOpenBVETrainActor::UpdateCarMeshes()
 void AOpenBVETrainActor::BeginPlay()
 {
     Super::BeginPlay();
-
-    if (IpcActor)
-    {
-        AddTickPrerequisiteActor(IpcActor);
-    }
 }
 
 
