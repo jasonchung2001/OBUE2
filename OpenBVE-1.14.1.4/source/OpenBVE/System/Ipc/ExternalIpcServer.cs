@@ -390,6 +390,10 @@ namespace OpenBve
 			[DataMember(Name = "environment", EmitDefaultValue = false)]
 			public EnvironmentData Environment { get; set; }
 
+			/// <summary>Route .Brightness at the camera, 0 to 1; train snapshots only.</summary>
+			[DataMember(Name = "routeBrightness", EmitDefaultValue = true)]
+			public double? RouteBrightness { get; set; }
+
 			[DataMember(Name = "carTransforms", EmitDefaultValue = false)]
 			public double[] CarTransforms { get; set; }
 
@@ -1294,6 +1298,8 @@ namespace OpenBve
 				List<ObjectState> objects =
 					GetActiveTrainObjects(out interiorObjects);
 
+				double? routeBrightness = CurrentRouteBrightness();
+
 				if (resetTrainChannel)
 				{
 					resetTrainChannel = false;
@@ -1303,6 +1309,7 @@ namespace OpenBve
 
 				StaticObjectSnapshot snapshot =
 					BuildObjectSnapshot(objects, false, interiorObjects, TrainInstanceIds);
+				snapshot.RouteBrightness = routeBrightness;
 
 				// Forget parts that have gone (e.g. a view change), so they are sent again on return.
 				var live = new HashSet<ObjectState>(objects);
@@ -1568,6 +1575,87 @@ namespace OpenBve
 			[DataMember(Name = "backgroundRepetition")] public double BackgroundRepetition { get; set; }
 			[DataMember(Name = "backgroundKeepAspect")] public bool BackgroundKeepAspect { get; set; }
 			[DataMember(Name = "backgroundDistance")] public double BackgroundDistance { get; set; }
+		}
+
+		// The route's .Brightness points in track order, rebuilt when the route changes.
+		private static object brightnessSource;
+		private static readonly List<KeyValuePair<double, RouteManager2.Events.BrightnessChangeEvent>> BrightnessPoints =
+			new List<KeyValuePair<double, RouteManager2.Events.BrightnessChangeEvent>>();
+
+		// Route .Brightness (0 to 1) at the camera's position along the track.
+		private static double? CurrentRouteBrightness()
+		{
+			var route = Program.CurrentRoute;
+			var renderer = Program.Renderer;
+			if (route?.Tracks == null || renderer?.CameraTrackFollower == null || !route.Tracks.ContainsKey(0))
+			{
+				return null;
+			}
+
+			var elements = route.Tracks[0].Elements;
+			if (elements == null)
+			{
+				return null;
+			}
+
+			if (!ReferenceEquals(brightnessSource, elements))
+			{
+				brightnessSource = elements;
+				BrightnessPoints.Clear();
+				foreach (var element in elements)
+				{
+					if (element.Events == null)
+					{
+						continue;
+					}
+
+					foreach (var change in element.Events.OfType<RouteManager2.Events.BrightnessChangeEvent>())
+					{
+						BrightnessPoints.Add(new KeyValuePair<double, RouteManager2.Events.BrightnessChangeEvent>(
+							element.StartingTrackPosition + change.TrackPositionDelta, change));
+					}
+				}
+
+				BrightnessPoints.Sort((x, y) => x.Key.CompareTo(y.Key));
+			}
+
+			if (BrightnessPoints.Count == 0)
+			{
+				return 1.0;
+			}
+
+			// Same camera position as the renderer uses for visibility.
+			double position = renderer.CameraTrackFollower.TrackPosition + renderer.Camera.Alignment.Position.Z;
+
+			// Find the first point beyond the camera.
+			int low = 0;
+			int high = BrightnessPoints.Count;
+			while (low < high)
+			{
+				int middle = (low + high) / 2;
+				if (BrightnessPoints[middle].Key <= position)
+				{
+					low = middle + 1;
+				}
+				else
+				{
+					high = middle;
+				}
+			}
+
+			if (low == 0)
+			{
+				return BrightnessPoints[0].Value.PreviousBrightness;
+			}
+
+			var last = BrightnessPoints[low - 1];
+			if (last.Value.NextDistance <= 0.0)
+			{
+				return last.Value.CurrentBrightness;
+			}
+
+			double t = Math.Min(1.0, (position - last.Key) / last.Value.NextDistance);
+			return last.Value.CurrentBrightness * (1.0 - t) + last.Value.NextBrightness * t;
 		}
 
 		private static EnvironmentData BuildEnvironment()
