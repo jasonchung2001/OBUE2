@@ -3180,7 +3180,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
                 // Dithered masking suits cut-outs only. Where much of a texture is partly
                 // see-through it shows as dots, so blend those instead.
-                if (bUseTextureAlpha && (bHasMaterialAlpha ||
+                if (!bTrainSnapshot && bUseTextureAlpha && (bHasMaterialAlpha ||
                     TexturePixels->SemiTransparentPixelCount >
                     static_cast<int64>(TexturePixels->Width) * TexturePixels->Height / 20))
                 {
