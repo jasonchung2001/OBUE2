@@ -3201,6 +3201,41 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                                 TEXT("EmissiveColor"),
                                 ComponentEmissiveColor);
 
+                            UE_LOG(LogTemp, Warning,
+                                TEXT("[OpenBVE Lighting Check] Mesh=%d Material=%d Color=(%.3f,%.3f,%.3f,%.3f) Emissive=(%.3f,%.3f,%.3f) IsEmissive=%s Template=%s"),
+                                CurrentMeshId,
+                                MaterialIndex,
+                                Color.R, Color.G, Color.B, Color.A,
+                                ComponentEmissiveColor.R, ComponentEmissiveColor.G, ComponentEmissiveColor.B,
+                                bIsEmissive ? TEXT("true") : TEXT("false"),
+                                SelectedMaterialTemplate);
+
+                            UTexture* DebugSceneryTexture = nullptr;
+
+                            const bool bDebugHasTexture =
+                                MID != nullptr &&
+                                MID->GetTextureParameterValue(
+                                    FName(TEXT("OpenBVETexture")),
+                                    DebugSceneryTexture
+                                );
+
+                            UTexture2D* DebugSceneryTexture2D =
+                                Cast<UTexture2D>(DebugSceneryTexture);
+
+                            UE_LOG(LogTemp, Warning,
+                                TEXT("[OpenBVE Scenery Texture Check] Mesh=%d Material=%d MID=%s HasParameter=%s Texture=%s SRGB=%s Compression=%d"),
+                                CurrentMeshId,
+                                MaterialIndex,
+                                *GetNameSafe(MID),
+                                bDebugHasTexture ? TEXT("true") : TEXT("false"),
+                                * GetNameSafe(DebugSceneryTexture),
+                                DebugSceneryTexture2D&& DebugSceneryTexture2D->SRGB
+                                ? TEXT("true") : TEXT("false"),
+                                DebugSceneryTexture2D
+                                ? static_cast<int32>(DebugSceneryTexture2D->CompressionSettings)
+                                : -1
+                            );
+
                             // Apply textures that are already available, or register
                             // this component MID for the asynchronous texture arrival.
                             if (!DaytimeTextureId.IsEmpty())
@@ -3276,6 +3311,51 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         else
                         {
                             ProcMesh->SetMaterial(MaterialIndex, MID);
+
+                            UE_LOG(LogTemp, Warning,
+                                TEXT("[OpenBVE Material Check] Mesh=%d Material=%d MID=%s Parent=%s DayBlend=%.3f Assigned=%s"),
+                                CurrentMeshId,
+                                MaterialIndex,
+                                *GetNameSafe(MID),
+                                *GetNameSafe(MID ? MID->Parent : nullptr),
+                                NightBlend,
+                                *GetNameSafe(ProcMesh->GetMaterial(MaterialIndex)));
+
+                            UE_LOG(
+                                LogTemp,
+                                Warning,
+                                TEXT("[OpenBVE Shadow Check] Mesh=%d CastShadow=%s Dynamic=%s Static=%s Mobility=%d"),
+                                CurrentMeshId,
+                                ProcMesh->CastShadow ? TEXT("true") : TEXT("false"),
+                                ProcMesh->bCastDynamicShadow ? TEXT("true") : TEXT("false"),
+                                ProcMesh->bCastStaticShadow ? TEXT("true") : TEXT("false"),
+                                static_cast<int32>(ProcMesh->GetMobility()));
+
+                            UTexture* DebugSceneryTexture = nullptr;
+
+                            const bool bDebugHasTexture =
+                                MID != nullptr &&
+                                MID->GetTextureParameterValue(
+                                    FName(TEXT("OpenBVETexture")),
+                                    DebugSceneryTexture
+                                );
+
+                            UTexture2D* DebugSceneryTexture2D =
+                                Cast<UTexture2D>(DebugSceneryTexture);
+
+                            UE_LOG(LogTemp, Warning,
+                                TEXT("[OpenBVE Scenery Texture Check] Mesh=%d Material=%d MID=%s HasParameter=%s Texture=%s SRGB=%s Compression=%d"),
+                                CurrentMeshId,
+                                MaterialIndex,
+                                *GetNameSafe(MID),
+                                bDebugHasTexture ? TEXT("true") : TEXT("false"),
+                                * GetNameSafe(DebugSceneryTexture),
+                                DebugSceneryTexture2D&& DebugSceneryTexture2D->SRGB
+                                ? TEXT("true") : TEXT("false"),
+                                DebugSceneryTexture2D
+                                ? static_cast<int32>(DebugSceneryTexture2D->CompressionSettings)
+                                : -1
+                            );
                         }
                     }
                     else
