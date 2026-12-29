@@ -354,6 +354,15 @@ namespace CsvRwRouteParser
 						Plugin.CurrentHost.AddMessage(MessageType.Error, false, "BlueValue is invalid in " + Command + " at line " + Expression.Line.ToString(Culture) + ", column " + Expression.Column.ToString(Culture) + " in file " + Expression.File);
 					}
 					
+
+					double intensity = 100.0;
+					if (Arguments.Length >= 4 && Arguments[3].Length > 0 && !NumberFormats.TryParseDoubleVb6(Arguments[3], out intensity))
+					{
+						intensity = 100.0;
+						Plugin.CurrentHost.AddMessage(MessageType.Error, false, "Intensity is invalid in " + Command + " at line " + Expression.Line.ToString(Culture) + ", column " + Expression.Column.ToString(Culture) + " in file " + Expression.File);
+					}
+
+					Plugin.CurrentRoute.Atmosphere.AmbientLightIntensity = intensity;
 					Plugin.CurrentRoute.Atmosphere.AmbientLightColor = new Color24((byte) r, (byte) g, (byte) b);
 				}
 					break;
