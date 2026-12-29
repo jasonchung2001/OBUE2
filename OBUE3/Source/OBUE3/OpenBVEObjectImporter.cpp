@@ -26,6 +26,8 @@
 #include "Camera/PlayerCameraManager.h"
 #include "Components/LightComponent.h"
 #include "Engine/DirectionalLight.h"
+#include "Engine/SkyLight.h"
+#include "Components/SkyLightComponent.h"
 
 namespace
 {
@@ -597,6 +599,30 @@ void AOpenBVEObjectImporter::ApplyEnvironment(const TSharedPtr<FJsonObject>& Env
                 static_cast<uint8>((*Color)[0]->AsNumber()),
                 static_cast<uint8>((*Color)[1]->AsNumber()),
                 static_cast<uint8>((*Color)[2]->AsNumber()))));
+        }
+    }
+
+    const TArray<TSharedPtr<FJsonValue>>* AmbientColor = nullptr;
+    if (Environment->TryGetArrayField(TEXT("ambientLightColor"), AmbientColor) &&
+        AmbientColor->Num() == 3)
+    {
+        if (!IsValid(RouteAmbientLight))
+        {
+            // Reuse the level's Sky Light when available.
+            TActorIterator<ASkyLight> Existing(GetWorld());
+            RouteAmbientLight = Existing ? *Existing : GetWorld()->SpawnActor<ASkyLight>();
+        }
+
+        if (IsValid(RouteAmbientLight))
+        {
+            USkyLightComponent* SkyLight = RouteAmbientLight->GetLightComponent();
+            SkyLight->SetMobility(EComponentMobility::Movable);
+            SkyLight->SetLightColor(FLinearColor(FColor(
+                static_cast<uint8>((*AmbientColor)[0]->AsNumber()),
+                static_cast<uint8>((*AmbientColor)[1]->AsNumber()),
+                static_cast<uint8>((*AmbientColor)[2]->AsNumber()))));
+            SkyLight->SetIntensity(1.0f);
+            SkyLight->RecaptureSky();
         }
     }
 
