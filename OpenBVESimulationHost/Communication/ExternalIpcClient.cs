@@ -250,7 +250,12 @@ namespace OpenBVEMigration.Communication
 
     public class ExternalIpcClient : IDisposable
     {
-        private const string PipeName = "OpenBVE.Simulation";
+        private readonly string PipeName;
+
+        public ExternalIpcClient(string pipeName = "OpenBVE.Simulation")
+        {
+            PipeName = pipeName;
+        }
 
         private readonly object syncLock = new object();
 

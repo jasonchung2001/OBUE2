@@ -23,9 +23,9 @@ namespace OpenBVESimulationHost.Simulation
             get { return sessionGeneration; }
         }
 
-        public OpenBveSimulationAdapter()
+        public OpenBveSimulationAdapter(string openBvePipe = "OpenBVE.Simulation")
         {
-            client = new ExternalIpcClient();
+            client = new ExternalIpcClient(openBvePipe);
         }
 
         private void EnsureConnected()
@@ -197,14 +197,6 @@ namespace OpenBVESimulationHost.Simulation
                 EnsureConnected();
 
                 IpcResponse response = client.GetTrainState();
-                Console.WriteLine(
-    "[CAMERA DEBUG] " +
-    (response.Camera == null
-        ? "Camera data is NULL"
-        : "Position=(" +
-          response.Camera.X + ", " +
-          response.Camera.Y + ", " +
-          response.Camera.Z + ")"));
                 Camera = response.Camera == null ? null : new CameraState
                 {
                     X = response.Camera.X,

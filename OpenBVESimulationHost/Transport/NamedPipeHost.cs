@@ -176,7 +176,8 @@ namespace OpenBVESimulationHost.Transport
             writer.Flush();
             writeTimer.Stop();
 
-            Console.WriteLine(
+            if (requestType != "getState")
+                Console.WriteLine(
                 "[HOST IPC PERF] " + requestType +
                 " | Handle: " + handleMs.ToString("F1") + " ms" +
                 " | Serialize: " + serializeTimer.Elapsed.TotalMilliseconds.ToString("F1") + " ms" +

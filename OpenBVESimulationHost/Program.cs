@@ -38,6 +38,28 @@ namespace OpenBVESimulationHost
                         pipeName,
                         adapter);
 
+                    // A second, independent channel carries only getState.
+                    var stateThread = new Thread(() =>
+                    {
+                        using (var stateAdapter = new OpenBveSimulationAdapter("OpenBVE.Simulation.State"))
+                        {
+                            new NamedPipeHost(pipeName + ".State", stateAdapter).Run(shutdown.Token);
+                        }
+                    });
+                    stateThread.IsBackground = true;
+                    stateThread.Start();
+
+                    // Scenery animation has its own channel too.
+                    var dynamicThread = new Thread(() =>
+                    {
+                        using (var dynamicAdapter = new OpenBveSimulationAdapter("OpenBVE.Simulation.Dynamic"))
+                        {
+                            new NamedPipeHost(pipeName + ".Dynamic", dynamicAdapter).Run(shutdown.Token);
+                        }
+                    });
+                    dynamicThread.IsBackground = true;
+                    dynamicThread.Start();
+
                     host.Run(shutdown.Token);
                 }
             }

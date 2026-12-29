@@ -4,3 +4,9 @@ C:\Users\jason\Downloads\OpenBVEMigration_M1\OpenBVESimulationHost\obj\Debug\Ope
 C:\Users\jason\Downloads\OpenBVEMigration_M1\OpenBVESimulationHost\obj\Debug\OpenBVESimulationHost.pdb
 C:\Users\jason\Downloads\OpenBVEMigration_M1\OpenBVESimulationHost\OpenBVESimulationHost.exe
 C:\Users\jason\Downloads\OpenBVEMigration_M1\OpenBVESimulationHost\OpenBVESimulationHost.pdb
+C:\Users\jason\Downloads\OBUE-main1227\OBUE-main\OpenBVESimulationHost\obj\Debug\OpenBVESimulationHost.csproj.AssemblyReference.cache
+C:\Users\jason\Downloads\OBUE-main1227\OBUE-main\OpenBVESimulationHost\obj\Debug\OpenBVESimulationHost.csproj.CoreCompileInputs.cache
+C:\Users\jason\Downloads\OBUE-main1227\OBUE-main\OpenBVESimulationHost\obj\Debug\OpenBVESimulationHost.exe
+C:\Users\jason\Downloads\OBUE-main1227\OBUE-main\OpenBVESimulationHost\obj\Debug\OpenBVESimulationHost.pdb
+C:\Users\jason\Downloads\OBUE-main1227\OBUE-main\OpenBVESimulationHost\OpenBVESimulationHost.exe
+C:\Users\jason\Downloads\OBUE-main1227\OBUE-main\OpenBVESimulationHost\OpenBVESimulationHost.pdb
