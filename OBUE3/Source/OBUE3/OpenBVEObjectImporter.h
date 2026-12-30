@@ -211,8 +211,12 @@ private:
     TSet<FString> TextureRequestsRequirePixels;
     TSet<FString> FallbackTextureRequestedIds;
     TSet<FString> FailedTextureIds;
-    static constexpr double TextureRequestTimeoutSeconds = 10.0;
+    static constexpr double TextureRequestTimeoutSeconds = 2.0;
     static constexpr int32 MaxTextureRequestAttempts = 3;
+
+    // Background texture retries continue indefinitely at a 2-second interval.
+    FString PendingBackgroundTextureId;
+    double LastBackgroundTextureRetrySeconds = 0.0;
 
     void RequestTextureWithRecovery(
         const FString& TextureId,
