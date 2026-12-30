@@ -266,6 +266,10 @@ private:
     UPROPERTY(Transient)
     TObjectPtr<class ADirectionalLight> RouteLight = nullptr;
 
+    // Optional manually assigned shadowless fill light, driven by route .Brightness.
+    UPROPERTY(EditInstanceOnly, Category = "OpenBVE")
+    TObjectPtr<class ADirectionalLight> RouteFillLight = nullptr;
+
     UPROPERTY(Transient)
     TObjectPtr<class ASkyLight> RouteAmbientLight = nullptr;
 
@@ -273,6 +277,7 @@ private:
 
     // Brightest the route light may be; .Brightness scales down from this.
     float RouteLightFullIntensity = -1.0f;
+    float RouteFillLightFullIntensity = -1.0f;
     float RouteBrightness = 1.0f;
 
     // Dimmest the sun gets at .Brightness 0.
