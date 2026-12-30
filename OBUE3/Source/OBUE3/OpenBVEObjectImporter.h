@@ -277,10 +277,13 @@ private:
 
     // Brightest the route light may be; .Brightness scales down from this.
     float RouteLightFullIntensity = -1.0f;
-    float RouteFillLightFullIntensity = -1.0f;
     float RouteBrightness = 1.0f;
 
-    // Dimmest the sun gets at .Brightness 0.
+    // Fill light intensity as a fraction of the main route light (0.05 = 1/20).
+    UPROPERTY(EditAnywhere, Category = "OpenBVE", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+    float RouteFillLightIntensityRatio = 0.05f;
+
+    // Dimmest the sun and fill light get at .Brightness 0.
     UPROPERTY(EditAnywhere, Category = "OpenBVE", meta = (ClampMin = "0.0", ClampMax = "1.0"))
     float MinimumRouteBrightness = 0.05f;
     // UV offset already added to each component's vertices (TextureShiftX/YFunction).
