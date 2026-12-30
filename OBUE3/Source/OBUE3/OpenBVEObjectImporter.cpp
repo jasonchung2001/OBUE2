@@ -567,25 +567,25 @@ void AOpenBVEObjectImporter::BeginPlay()
 {
     Super::BeginPlay();
 
-    const FString LogPath = FPaths::Combine(
+    const FString DiagnosticFilePath = FPaths::Combine(
         FPaths::ProjectSavedDir(), TEXT("Logs"), TEXT("OpenBVEBackgroundDiagnostics.log"));
-    IFileManager::Get().MakeDirectory(*FPaths::GetPath(LogPath), true);
+    IFileManager::Get().MakeDirectory(*FPaths::GetPath(DiagnosticFilePath), true);
     FFileHelper::SaveStringToFile(
         FString::Printf(TEXT("[%s] Background diagnostics started.\n"), *FDateTime::Now().ToString()),
-        *LogPath,
+        *DiagnosticFilePath,
         FFileHelper::EEncodingOptions::ForceUTF8);
 }
 
 void AOpenBVEObjectImporter::AppendBackgroundDiagnostic(const FString& Message) const
 {
-    const FString LogPath = FPaths::Combine(
+    const FString DiagnosticFilePath = FPaths::Combine(
         FPaths::ProjectSavedDir(), TEXT("Logs"), TEXT("OpenBVEBackgroundDiagnostics.log"));
-    IFileManager::Get().MakeDirectory(*FPaths::GetPath(LogPath), true);
+    IFileManager::Get().MakeDirectory(*FPaths::GetPath(DiagnosticFilePath), true);
     const FString Line = FString::Printf(
         TEXT("[%s] %s\n"), *FDateTime::Now().ToString(), *Message);
     FFileHelper::SaveStringToFile(
         Line,
-        *LogPath,
+        *DiagnosticFilePath,
         FFileHelper::EEncodingOptions::ForceUTF8,
         &IFileManager::Get(),
         FILEWRITE_Append | FILEWRITE_AllowRead);
