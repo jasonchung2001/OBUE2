@@ -566,6 +566,29 @@ AOpenBVEObjectImporter::AOpenBVEObjectImporter()
 void AOpenBVEObjectImporter::BeginPlay()
 {
     Super::BeginPlay();
+
+    const FString LogPath = FPaths::Combine(
+        FPaths::ProjectSavedDir(), TEXT("Logs"), TEXT("OpenBVEBackgroundDiagnostics.log"));
+    IFileManager::Get().MakeDirectory(*FPaths::GetPath(LogPath), true);
+    FFileHelper::SaveStringToFile(
+        FString::Printf(TEXT("[%s] Background diagnostics started.\n"), *FDateTime::Now().ToString()),
+        *LogPath,
+        FFileHelper::EEncodingOptions::ForceUTF8);
+}
+
+void AOpenBVEObjectImporter::AppendBackgroundDiagnostic(const FString& Message) const
+{
+    const FString LogPath = FPaths::Combine(
+        FPaths::ProjectSavedDir(), TEXT("Logs"), TEXT("OpenBVEBackgroundDiagnostics.log"));
+    IFileManager::Get().MakeDirectory(*FPaths::GetPath(LogPath), true);
+    const FString Line = FString::Printf(
+        TEXT("[%s] %s\n"), *FDateTime::Now().ToString(), *Message);
+    FFileHelper::SaveStringToFile(
+        Line,
+        *LogPath,
+        FFileHelper::EEncodingOptions::ForceUTF8,
+        &IFileManager::Get(),
+        FILEWRITE_Append | FILEWRITE_AllowRead);
 }
 
 bool AOpenBVEObjectImporter::IsCarAnchor(const USceneComponent* Parent) const
@@ -671,8 +694,13 @@ void AOpenBVEObjectImporter::ApplyEnvironment(const TSharedPtr<FJsonObject>& Env
     Environment->TryGetNumberField(TEXT("backgroundDistance"), Distance);
     Environment->TryGetBoolField(TEXT("backgroundKeepAspect"), bKeepAspect);
 
+    AppendBackgroundDiagnostic(FString::Printf(
+        TEXT("Environment received: TextureId='%s', Width=%.3f, Height=%.3f, Repetition=%.3f, Distance=%.3f, KeepAspect=%d"),
+        *TextureId, Width, Height, Repetition, Distance, bKeepAspect ? 1 : 0));
+
     if (TextureId.IsEmpty() || Width <= 0.0 || Height <= 0.0 || Repetition <= 0.0 || Distance <= 0.0)
     {
+        AppendBackgroundDiagnostic(TEXT("Background hidden: one or more required environment values are invalid."));
         if (IsValid(BackgroundMesh))
         {
             BackgroundMesh->SetVisibility(false);
@@ -681,6 +709,7 @@ void AOpenBVEObjectImporter::ApplyEnvironment(const TSharedPtr<FJsonObject>& Env
     }
     if (!IsValid(UnlitMaterialTemplate))
     {
+        AppendBackgroundDiagnostic(TEXT("ERROR: UnlitMaterialTemplate is not assigned; background cannot be displayed."));
         UE_LOG(LogTemp, Warning, TEXT("[OpenBVE Background] Assign UnlitMaterialTemplate to show the background."));
         return;
     }
@@ -706,6 +735,9 @@ void AOpenBVEObjectImporter::ApplyEnvironment(const TSharedPtr<FJsonObject>& Env
     BackgroundKey = Key;
     PendingBackgroundTextureId = TextureId;
     LastBackgroundTextureRetrySeconds = FPlatformTime::Seconds();
+    AppendBackgroundDiagnostic(FString::Printf(
+        TEXT("Building background mesh. Pending texture '%s'. ExistingTexture=%d"),
+        *TextureId, CreatedTextures.Contains(TextureId) ? 1 : 0));
 
     // The same 32-sided cylinder as OpenBVE, scaled out to 5 km so that the
     // scenery stays in front of it. The angles seen by the camera are unchanged.
@@ -769,10 +801,15 @@ void AOpenBVEObjectImporter::ApplyEnvironment(const TSharedPtr<FJsonObject>& Env
     if (Texture && IsValid(Texture->Get()))
     {
         BackgroundMaterial->SetTextureParameterValue(TextureParameterName, Texture->Get());
+        AppendBackgroundDiagnostic(FString::Printf(
+            TEXT("Background texture already available and bound: '%s' (%dx%d)."),
+            *TextureId, Texture->Get()->GetSizeX(), Texture->Get()->GetSizeY()));
     }
     else
     {
         PendingTextureMaterials.FindOrAdd(TextureId).AddUnique(BackgroundMaterial);
+        AppendBackgroundDiagnostic(FString::Printf(
+            TEXT("Background texture not yet available; queued material binding and requesting '%s'."), *TextureId));
         RequestTextureWithRecovery(TextureId, false);
     }
 }
@@ -902,6 +939,13 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
             // Reset only this background texture so it can keep retrying.
             if (!PendingTextureDecodeIds.Contains(PendingBackgroundTextureId))
             {
+                AppendBackgroundDiagnostic(FString::Printf(
+                    TEXT("Retrying background texture '%s'. Created=%d, Failed=%d, Attempts=%d, DecodePending=%d"),
+                    *PendingBackgroundTextureId,
+                    CreatedTextures.Contains(PendingBackgroundTextureId) ? 1 : 0,
+                    FailedTextureIds.Contains(PendingBackgroundTextureId) ? 1 : 0,
+                    TextureRequestAttempts.FindRef(PendingBackgroundTextureId),
+                    PendingTextureDecodeIds.Contains(PendingBackgroundTextureId) ? 1 : 0));
                 FailedTextureIds.Remove(PendingBackgroundTextureId);
                 TextureRequestAttempts.Remove(PendingBackgroundTextureId);
                 FallbackTextureRequestedIds.Remove(PendingBackgroundTextureId);
@@ -4607,6 +4651,8 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         if (ResponseType != TEXT("texture") ||
             ResponseStatus != TEXT("ok"))
         {
+            AppendBackgroundDiagnostic(FString::Printf(
+                TEXT("Texture response rejected: Type='%s', Status='%s'."), *ResponseType, *ResponseStatus));
             FString Message;
             Root->TryGetStringField(TEXT("message"), Message);
 
@@ -4681,6 +4727,14 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         // Base64 pixels are optional for direct file-backed textures.
         Texture->TryGetStringField(TEXT("pixels"), PixelsBase64);
 
+        if (TextureId == PendingBackgroundTextureId)
+        {
+            AppendBackgroundDiagnostic(FString::Printf(
+                TEXT("Background texture response received: ID='%s', Path='%s', Size=%.0fx%.0f, Format='%s', Base64Chars=%d, Frames=%.0f/%.0f."),
+                *TextureId, TexturePath.IsEmpty() ? TEXT("<none>") : *TexturePath,
+                WidthNumber, HeightNumber, *PixelFormat, PixelsBase64.Len(),
+                CurrentFrameNumber, TotalFramesNumber));
+        }
 
         UE_LOG(
             LogTemp,
@@ -5020,6 +5074,9 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         CreatedTextures.Add(TextureId, NewTexture);
         if (PendingBackgroundTextureId == TextureId)
         {
+            AppendBackgroundDiagnostic(FString::Printf(
+                TEXT("SUCCESS: background texture '%s' created and GPU resource update submitted (%dx%d)."),
+                *TextureId, Pixels.Width, Pixels.Height));
             PendingBackgroundTextureId.Reset();
         }
 
