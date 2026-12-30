@@ -221,8 +221,58 @@ public:
             }
 
             // The ping in ConnectToServer starts a new exporter generation.
-            // Always fetch its full scenery snapshot before resuming incremental
-            // train snapshots, even after a transient pipe reconnect.
+            // Wait until OpenBVE has published its first valid player-train state
+            // before requesting scenery. This prevents an early empty/incomplete
+            // snapshot when Unreal starts while the route is still loading.
+            bool bSimulationReady = false;
+            double LastReadinessLog = 0.0;
+            while (!bStopRequested && !bSimulationReady)
+            {
+                FString StateResponse;
+                if (!SendRequest("{\\"type\\":\\"getTrainState\\"}\\n", StateResponse, 10.0))
+                {
+                    if (!bStopRequested)
+                    {
+                        UE_LOG(LogTemp, Warning,
+                            TEXT("[OpenBVE IPC] Readiness check failed; reconnecting."));
+                    }
+                    CloseConnection();
+                    break;
+                }
+
+                TSharedPtr<FJsonObject> StateJson;
+                const TSharedRef<TJsonReader<>> Reader =
+                    TJsonReaderFactory<>::Create(StateResponse);
+                FString StateStatus;
+                if (FJsonSerializer::Deserialize(Reader, StateJson) &&
+                    StateJson.IsValid() &&
+                    StateJson->TryGetStringField(TEXT("status"), StateStatus) &&
+                    StateStatus.Equals(TEXT("ok"), ESearchCase::IgnoreCase))
+                {
+                    bSimulationReady = true;
+                    UE_LOG(LogTemp, Display,
+                        TEXT("[OpenBVE IPC] OpenBVE simulation is ready; requesting initial static snapshot."));
+                    break;
+                }
+
+                const double Now = FPlatformTime::Seconds();
+                if (Now - LastReadinessLog >= 5.0)
+                {
+                    UE_LOG(LogTemp, Display,
+                        TEXT("[OpenBVE IPC] Waiting for OpenBVE simulation readiness. Latest status: %s"),
+                        StateStatus.IsEmpty() ? TEXT("unavailable") : *StateStatus);
+                    LastReadinessLog = Now;
+                }
+                FPlatformProcess::Sleep(0.25f);
+            }
+
+            if (bStopRequested || !bSimulationReady)
+            {
+                continue;
+            }
+
+            // Always fetch the full scenery snapshot for this exporter generation
+            // before resuming incremental train snapshots.
             {
                 FString StaticSnapshotResponse;
                 const double StaticSnapshotRequestStartSeconds = FPlatformTime::Seconds();
