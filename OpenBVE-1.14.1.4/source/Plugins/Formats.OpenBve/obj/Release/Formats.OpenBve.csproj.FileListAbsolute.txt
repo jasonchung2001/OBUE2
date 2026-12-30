@@ -1,0 +1,8 @@
+C:\Users\jason\Documents\Unreal Projects\OpenBVE-1.14.1.4\bin_release\Data\Formats\Formats.OpenBve.dll.config
+C:\Users\jason\Documents\Unreal Projects\OpenBVE-1.14.1.4\bin_release\Data\Formats\Formats.OpenBve.dll
+C:\Users\jason\Documents\Unreal Projects\OpenBVE-1.14.1.4\bin_release\Data\Formats\Formats.OpenBve.pdb
+C:\Users\jason\Documents\Unreal Projects\OpenBVE-1.14.1.4\source\Plugins\Formats.OpenBve\obj\Release\Formats.OpenBve.csproj.AssemblyReference.cache
+C:\Users\jason\Documents\Unreal Projects\OpenBVE-1.14.1.4\source\Plugins\Formats.OpenBve\obj\Release\Formats.OpenBve.csproj.CoreCompileInputs.cache
+C:\Users\jason\Documents\Unreal Projects\OpenBVE-1.14.1.4\source\Plugins\Formats.OpenBve\obj\Release\Formats..24856B92.Up2Date
+C:\Users\jason\Documents\Unreal Projects\OpenBVE-1.14.1.4\source\Plugins\Formats.OpenBve\obj\Release\Formats.OpenBve.dll
+C:\Users\jason\Documents\Unreal Projects\OpenBVE-1.14.1.4\source\Plugins\Formats.OpenBve\obj\Release\Formats.OpenBve.pdb
