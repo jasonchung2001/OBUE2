@@ -228,16 +228,82 @@ public:
             double LastReadinessLog = 0.0;
             while (!bStopRequested && !bSimulationReady)
             {
+                // getTrainState is hosted on OpenBVE.Simulation.State, not
+                // the main OpenBVE.Simulation pipe used for snapshots.
+                static const wchar_t* StatePipeName =
+                    L"\\.\pipe\OpenBVE.Simulation.State";
+                static const char* StateRequest =
+                    "{\"type\":\"getTrainState\"}\n";
+
+                HANDLE StatePipe = INVALID_HANDLE_VALUE;
+                if (WaitNamedPipeW(StatePipeName, 1000))
+                {
+                    StatePipe = CreateFileW(
+                        StatePipeName,
+                        GENERIC_READ | GENERIC_WRITE,
+                        0, nullptr, OPEN_EXISTING, 0, nullptr);
+                }
+
                 FString StateResponse;
-                if (!SendRequest("{\"type\":\"getTrainState\"}\n", StateResponse, 10.0))
+                bool bStateRequestSucceeded = false;
+                if (StatePipe != INVALID_HANDLE_VALUE)
+                {
+                    DWORD Written = 0;
+                    const DWORD RequestLength =
+                        static_cast<DWORD>(strlen(StateRequest));
+                    if (WriteFile(StatePipe, StateRequest, RequestLength,
+                        &Written, nullptr) && Written == RequestLength)
+                    {
+                        TArray<char> StateBytes;
+                        const double StateDeadline =
+                            FPlatformTime::Seconds() + 10.0;
+                        while (!bStopRequested &&
+                            FPlatformTime::Seconds() < StateDeadline)
+                        {
+                            DWORD Available = 0;
+                            if (!PeekNamedPipe(StatePipe, nullptr, 0, nullptr,
+                                &Available, nullptr))
+                            {
+                                break;
+                            }
+                            if (Available == 0)
+                            {
+                                FPlatformProcess::Sleep(0.001f);
+                                continue;
+                            }
+
+                            char Buffer[16 * 1024];
+                            DWORD BytesRead = 0;
+                            if (!ReadFile(StatePipe, Buffer,
+                                FMath::Min<DWORD>(Available, sizeof(Buffer)),
+                                &BytesRead, nullptr) || BytesRead == 0)
+                            {
+                                break;
+                            }
+
+                            StateBytes.Append(Buffer, BytesRead);
+                            if (StateBytes.Last() == '\n')
+                            {
+                                StateBytes.Add('\0');
+                                StateResponse = UTF8_TO_TCHAR(StateBytes.GetData());
+                                StateResponse.TrimEndInline();
+                                bStateRequestSucceeded = true;
+                                break;
+                            }
+                        }
+                    }
+                    CloseHandle(StatePipe);
+                }
+
+                if (!bStateRequestSucceeded)
                 {
                     if (!bStopRequested)
                     {
                         UE_LOG(LogTemp, Warning,
-                            TEXT("[OpenBVE IPC] Readiness check failed; reconnecting."));
+                            TEXT("[OpenBVE IPC] State-channel readiness request failed; retrying."));
                     }
-                    CloseConnection();
-                    break;
+                    FPlatformProcess::Sleep(0.5f);
+                    continue;
                 }
 
                 TSharedPtr<FJsonObject> StateJson;
