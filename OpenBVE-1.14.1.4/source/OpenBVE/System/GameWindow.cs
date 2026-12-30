@@ -95,6 +95,12 @@ namespace OpenBve
 		//This renders the frame
 		protected override void OnRenderFrame(FrameEventArgs e)
 		{
+			ProcessRenderFrame();
+		}
+
+		/// <summary>Processes one completed simulation/render update cycle. Kept separate from the OpenTK callback so a non-window loop can reuse it.</summary>
+		internal void ProcessRenderFrame()
+		{
 			
 			if (!firstFrame)
 			{
@@ -329,6 +335,12 @@ namespace OpenBve
 		}
 
 		protected override void OnUpdateFrame(FrameEventArgs e)
+		{
+			ProcessUpdateFrame();
+		}
+
+		/// <summary>Advances route and train simulation state for one update cycle.</summary>
+		internal void ProcessUpdateFrame()
 		{
 			TimeFactor = MainLoop.TimeFactor;
 			// timer
