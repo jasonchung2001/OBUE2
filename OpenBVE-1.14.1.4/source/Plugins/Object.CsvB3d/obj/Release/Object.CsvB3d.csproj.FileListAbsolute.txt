@@ -1,0 +1,8 @@
+C:\Users\jason\Documents\Unreal Projects\OpenBVE-1.14.1.4\bin_release\Object.CsvB3d.dll.config
+C:\Users\jason\Documents\Unreal Projects\OpenBVE-1.14.1.4\bin_release\Object.CsvB3d.dll
+C:\Users\jason\Documents\Unreal Projects\OpenBVE-1.14.1.4\bin_release\Object.CsvB3d.pdb
+C:\Users\jason\Documents\Unreal Projects\OpenBVE-1.14.1.4\source\Plugins\Object.CsvB3d\obj\Release\Object.CsvB3d.csproj.AssemblyReference.cache
+C:\Users\jason\Documents\Unreal Projects\OpenBVE-1.14.1.4\source\Plugins\Object.CsvB3d\obj\Release\Object.CsvB3d.csproj.CoreCompileInputs.cache
+C:\Users\jason\Documents\Unreal Projects\OpenBVE-1.14.1.4\source\Plugins\Object.CsvB3d\obj\Release\Object.C.83CB344B.Up2Date
+C:\Users\jason\Documents\Unreal Projects\OpenBVE-1.14.1.4\source\Plugins\Object.CsvB3d\obj\Release\Object.CsvB3d.dll
+C:\Users\jason\Documents\Unreal Projects\OpenBVE-1.14.1.4\source\Plugins\Object.CsvB3d\obj\Release\Object.CsvB3d.pdb
