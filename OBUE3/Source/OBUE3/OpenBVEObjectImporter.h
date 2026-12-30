@@ -84,6 +84,10 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "OpenBVE|Materials")
     FName NightTextureParameterName = TEXT("OpenBVENightTexture");
 
+    UPROPERTY(EditAnywhere, Category = "OpenBVE|Background",
+        meta = (ClampMin = "0.1", ClampMax = "3.0"))
+    float BackgroundBrightnessExponent = 0.4f;
+
 protected:
     virtual void BeginPlay() override;
 
@@ -298,6 +302,8 @@ private:
     // Brightest the route light may be; .Brightness scales down from this.
     float RouteLightFullIntensity = -1.0f;
     float RouteBrightness = 1.0f;
+    float MinimumRouteBackgroundBrightness = 0.05f;
+    float CurrentRouteBackgroundBrightness = 1.0f;
     UPROPERTY(EditAnywhere, Category = "OpenBVE", meta = (ClampMin = "0.0", ClampMax = "1.0"))
     float RouteFillLightIntensityRatio = 0.05f;
 

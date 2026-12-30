@@ -922,8 +922,16 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
     // with route .Brightness rather than relying on the Directional Lights.
     if (IsValid(BackgroundMaterial))
     {
+        const float BrightnessInput = FMath::Clamp(RouteBrightness, 0.0f, 1.0f);
+
+        const float CurvedBrightness = FMath::Pow(
+            BrightnessInput,
+            BackgroundBrightnessExponent);
+
         const float Wanted = FMath::Lerp(
-            MinimumRouteBackgroundBrightness, 1.0f, RouteBrightness);
+            MinimumRouteBackgroundBrightness,
+            1.0f,
+            CurvedBrightness);
 
         if (CurrentRouteBackgroundBrightness < 0.0f)
         {
