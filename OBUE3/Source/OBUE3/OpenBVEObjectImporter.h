@@ -285,6 +285,7 @@ private:
 
     // Route light and background image.
     void ApplyEnvironment(const TSharedPtr<FJsonObject>& Environment);
+    void AppendBackgroundDiagnostic(const FString& Message) const;
 
     UPROPERTY(Transient)
     TObjectPtr<UProceduralMeshComponent> BackgroundMesh = nullptr;
