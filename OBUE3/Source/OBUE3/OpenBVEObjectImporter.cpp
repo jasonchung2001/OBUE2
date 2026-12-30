@@ -904,7 +904,6 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
             {
                 FailedTextureIds.Remove(PendingBackgroundTextureId);
                 TextureRequestAttempts.Remove(PendingBackgroundTextureId);
-                TextureRequestLastSentSeconds.Remove(PendingBackgroundTextureId);
                 FallbackTextureRequestedIds.Remove(PendingBackgroundTextureId);
                 RequestTextureWithRecovery(PendingBackgroundTextureId, true);
             }
