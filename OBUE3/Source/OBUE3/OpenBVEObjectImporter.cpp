@@ -759,14 +759,14 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
         }
     }
 
-    if (IsValid(RouteFillLight) && RouteFillLight != RouteLight)
+    if (IsValid(RouteFillLight) && RouteFillLight != RouteLight &&
+        RouteLightFullIntensity >= 0.0f)
     {
         ULightComponent* FillLight = RouteFillLight->GetLightComponent();
-        if (RouteFillLightFullIntensity < 0.0f)
-        {
-            RouteFillLightFullIntensity = FillLight->Intensity;
-        }
-        const float Wanted = RouteFillLightFullIntensity * BrightnessScale;
+        // Keep the fill light at a fixed fraction of the main light, while
+        // applying exactly the same route-brightness scaling to both.
+        const float Wanted = RouteLightFullIntensity *
+            RouteFillLightIntensityRatio * BrightnessScale;
         const float Next = FMath::FInterpTo(FillLight->Intensity, Wanted, DeltaTime, 8.0f);
         if (!FMath::IsNearlyEqual(Next, FillLight->Intensity, 0.001f))
         {
