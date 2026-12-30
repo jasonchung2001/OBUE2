@@ -623,18 +623,38 @@ void AOpenBVEObjectImporter::ApplyEnvironment(const TSharedPtr<FJsonObject>& Env
     if (Environment->TryGetArrayField(TEXT("ambientLightColor"), AmbientColor) &&
         AmbientColor->Num() == 3)
     {
+        if (!IsValid(RouteAmbientLight))
+        {
+            // Reuse an existing level SkyLight before creating one, avoiding
+            // an unnecessary second ambient-light actor.
+            for (TActorIterator<ASkyLight> Existing(GetWorld()); Existing; ++Existing)
+            {
+                RouteAmbientLight = *Existing;
+                break;
+            }
+
+            if (!IsValid(RouteAmbientLight))
+            {
+                RouteAmbientLight = GetWorld()->SpawnActor<ASkyLight>();
+            }
+        }
+
         if (IsValid(RouteAmbientLight))
         {
             USkyLightComponent* SkyLight = RouteAmbientLight->GetLightComponent();
-            SkyLight->SetMobility(EComponentMobility::Movable);
-            SkyLight->SetLightColor(FLinearColor(FColor(
-                static_cast<uint8>((*AmbientColor)[0]->AsNumber()),
-                static_cast<uint8>((*AmbientColor)[1]->AsNumber()),
-                static_cast<uint8>((*AmbientColor)[2]->AsNumber()))));
-            double AmbientIntensity = 100.0;
-            Environment->TryGetNumberField(TEXT("ambientLightIntensity"), AmbientIntensity);
-            SkyLight->SetIntensity(static_cast<float>(AmbientIntensity));
-            SkyLight->RecaptureSky();
+            if (IsValid(SkyLight))
+            {
+                RouteAmbientLight->GetRootComponent()->SetMobility(EComponentMobility::Movable);
+                SkyLight->SetMobility(EComponentMobility::Movable);
+                SkyLight->SetLightColor(FLinearColor(FColor(
+                    static_cast<uint8>((*AmbientColor)[0]->AsNumber()),
+                    static_cast<uint8>((*AmbientColor)[1]->AsNumber()),
+                    static_cast<uint8>((*AmbientColor)[2]->AsNumber()))));
+                double AmbientIntensity = 100.0;
+                Environment->TryGetNumberField(TEXT("ambientLightIntensity"), AmbientIntensity);
+                SkyLight->SetIntensity(static_cast<float>(AmbientIntensity));
+                SkyLight->RecaptureSky();
+            }
         }
     }
 
