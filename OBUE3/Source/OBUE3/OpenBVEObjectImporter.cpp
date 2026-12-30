@@ -699,14 +699,13 @@ void AOpenBVEObjectImporter::ApplyEnvironment(const TSharedPtr<FJsonObject>& Env
     const FString Key = FString::Printf(TEXT("%s|%f|%f|%d"), *TextureId, Repetition, Distance, bKeepAspect ? 1 : 0);
     if (Key == BackgroundKey)
     {
-        // Keep retrying until the texture arrives.
-        if (!CreatedTextures.Contains(TextureId))
-        {
-            RequestTextureWithRecovery(TextureId, false);
-        }
+        // The Tick retry path handles missing background textures even when
+        // no new environment snapshot is received.
         return;
     }
     BackgroundKey = Key;
+    PendingBackgroundTextureId = TextureId;
+    LastBackgroundTextureRetrySeconds = FPlatformTime::Seconds();
 
     // The same 32-sided cylinder as OpenBVE, scaled out to 5 km so that the
     // scenery stays in front of it. The angles seen by the camera are unchanged.
@@ -889,6 +888,28 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
     Super::Tick(DeltaTime);
 
     UpdateOtherTrains(DeltaTime);
+
+    // Retry the background texture independently of environment snapshot updates.
+    if (!PendingBackgroundTextureId.IsEmpty() &&
+        !CreatedTextures.Contains(PendingBackgroundTextureId))
+    {
+        const double NowSeconds = FPlatformTime::Seconds();
+        if (NowSeconds - LastBackgroundTextureRetrySeconds >= 2.0)
+        {
+            LastBackgroundTextureRetrySeconds = NowSeconds;
+
+            // A previous request may have exhausted the generic retry limit.
+            // Reset only this background texture so it can keep retrying.
+            if (!PendingTextureDecodeIds.Contains(PendingBackgroundTextureId))
+            {
+                FailedTextureIds.Remove(PendingBackgroundTextureId);
+                TextureRequestAttempts.Remove(PendingBackgroundTextureId);
+                TextureRequestLastSentSeconds.Remove(PendingBackgroundTextureId);
+                FallbackTextureRequestedIds.Remove(PendingBackgroundTextureId);
+                RequestTextureWithRecovery(PendingBackgroundTextureId, true);
+            }
+        }
+    }
 
     // .Brightness: fade the route sun and optional fill light using the
     // brightness value reported at the train's current track position.
@@ -4998,6 +5019,10 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             (FPlatformTime::Seconds() - TextureUpdateStartSeconds) * 1000.0;
 
         CreatedTextures.Add(TextureId, NewTexture);
+        if (PendingBackgroundTextureId == TextureId)
+        {
+            PendingBackgroundTextureId.Reset();
+        }
 
         const TArray<UMaterialInstanceDynamic*>* DayMaterials =
             PendingTextureMaterials.Find(TextureId);
