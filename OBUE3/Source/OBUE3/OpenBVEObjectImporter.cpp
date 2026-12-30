@@ -2572,10 +2572,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             TEXT("daytimeNighttimeBlend"),
             DaytimeNighttimeBlendValue);
 
-        // Train interiors should retain their daytime appearance regardless
-        // of the route's day/night blend. They are rendered with an unlit
-        // material and must not darken as the exterior lighting changes.
-        const float NightBlend = bTrainSnapshot && !bIsInterior
+        const float NightBlend = bTrainSnapshot
             ? FMath::Clamp(
                 static_cast<float>(DaytimeNighttimeBlendValue) / 255.0f,
                 0.0f,
@@ -3284,55 +3281,20 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
                 UMaterialInterface* ParentMaterial = nullptr;
 
-                if (!(bTrainSnapshot && bIsInterior) &&
-                    bIsAdditive &&
+                if (bIsAdditive &&
                     IsValid(AdditiveMaterialTemplate))
                 {
                     // Additive materials retain their dedicated blend-mode template.
                     ParentMaterial = AdditiveMaterialTemplate.Get();
                 }
-                else if (bTrainSnapshot && bIsInterior)
-                {
-                    // Cab/interior faces are always visible in their authored
-                    // appearance: bypass scene lighting and the day/night blend.
-                    // Preserve the appropriate unlit transparency mode.
-                    if (bHasMaterialAlpha &&
-                        IsValid(TranslucentUnlitMaterialTemplate))
-                    {
-                        ParentMaterial = TranslucentUnlitMaterialTemplate.Get();
-                    }
-                    else if (bUseTextureAlpha &&
-                        IsValid(MaskedUnlitMaterialTemplate))
-                    {
-                        ParentMaterial = MaskedUnlitMaterialTemplate.Get();
-                    }
-                    else if (IsValid(UnlitMaterialTemplate))
-                    {
-                        ParentMaterial = UnlitMaterialTemplate.Get();
-                    }
-                    else if (bUseTextureAlpha &&
-                        IsValid(MaskedDitherMaterialTemplate))
-                    {
-                        ParentMaterial = MaskedDitherMaterialTemplate.Get();
-                    }
-                    else if ((bHasMaterialAlpha || bUseTextureAlpha) &&
-                        IsValid(TranslucentMaterialTemplate))
-                    {
-                        ParentMaterial = TranslucentMaterialTemplate.Get();
-                    }
-                    else if (IsValid(TexturedMaterialTemplate))
-                    {
-                        ParentMaterial = TexturedMaterialTemplate.Get();
-                    }
-                }
                 else if (bTrainSnapshot &&
-                    !DaytimeTextureId.IsEmpty() &&
-                    !NighttimeTextureId.IsEmpty() &&
-                    DaytimeTextureId == NighttimeTextureId)
+                    (bIsEmissive ||
+                     (!DaytimeTextureId.IsEmpty() &&
+                      !NighttimeTextureId.IsEmpty() &&
+                      DaytimeTextureId == NighttimeTextureId)))
                 {
-                    // When day and night use the same texture, retain the
-                    // original unlit appearance. Different day/night textures
-                    // use the lit branch below so received shadows affect the blend.
+                    // Only the specific train faces that need their authored
+                    // appearance bypass scene lighting. Other train faces remain lit.
                     if (bHasMaterialAlpha &&
                         IsValid(TranslucentUnlitMaterialTemplate))
                     {
