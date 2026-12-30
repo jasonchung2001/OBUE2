@@ -461,6 +461,14 @@ namespace OpenBve.Graphics
 	
 			}
 
+			// Keep the HUD on the normal cab viewport even though the external
+			// renderer is responsible for all 3D scene rendering.
+			if (external)
+			{
+				Fog.Enabled = false;
+				UpdateViewport(ViewportChangeMode.ChangeToCab);
+			}
+
 			// render touch
 			OptionLighting = false;
 			if (external)
