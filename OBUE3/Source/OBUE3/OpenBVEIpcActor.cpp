@@ -145,6 +145,8 @@ private:
 class FOpenBVEIpcWorker : public FRunnable
 {
 public:
+    TQueue<FString, EQueueMode::Mpsc> OtherTrainQueue;
+
     bool HasQueuedTextureRequests() const
     {
         return TextureRequestsQueuedCount.load(std::memory_order_relaxed) > 0;
@@ -193,6 +195,14 @@ public:
             });
         TUniquePtr<FRunnableThread> TrainThread(
             FRunnableThread::Create(&TrainWorker, TEXT("OpenBVETrainWorker")));
+
+        FOpenBVEChannelWorker OthersWorker(bStopRequested,
+            L"\\\\.\\pipe\\OpenBVE.Unreal.Others", "{\"type\":\"getOtherTrainStates\"}\n",
+            TEXT("getOtherTrainStates"), 0.008,
+            [this]() { return bInitialSnapshotLoadingComplete.load(std::memory_order_acquire); },
+            [this](FString&& Response) { OtherTrainQueue.Enqueue(MoveTemp(Response)); });
+        TUniquePtr<FRunnableThread> OthersThread(
+            FRunnableThread::Create(&OthersWorker, TEXT("OpenBVEOthersWorker")));
 
         double LastTextureTelemetryTime = FPlatformTime::Seconds();
         int64 TotalTextureRequestsSent = 0;
@@ -1054,6 +1064,11 @@ void AOpenBVEIpcActor::SetInitialSnapshotLoadingComplete(bool bComplete)
         TEXT("[OpenBVE IPC] Initial snapshot loading %s; car-state polling %s."),
         bComplete ? TEXT("completed") : TEXT("reset"),
         bComplete ? TEXT("enabled") : TEXT("paused"));
+}
+
+bool AOpenBVEIpcActor::DequeueOtherTrainStates(FString& OutResponse)
+{
+    return Worker && Worker->OtherTrainQueue.Dequeue(OutResponse);
 }
 
 bool AOpenBVEIpcActor::HasQueuedTextureRequests() const

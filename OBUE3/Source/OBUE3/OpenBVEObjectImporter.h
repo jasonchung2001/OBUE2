@@ -15,6 +15,7 @@ class UMaterialInterface;
 class UMaterialInstanceDynamic;
 class FJsonObject;
 
+
 /**
  * Builds static OpenBVE track objects from the snapshot supplied by AOpenBVEIpcActor.
  * This first importer creates one procedural component per exported instance.
@@ -254,6 +255,26 @@ private:
 
     bool IsCarAnchor(const USceneComponent* Parent) const;
 
+    // Other trains: one anchor per car, moved by interpolating between samples.
+    struct FOtherCarSample
+    {
+        double Time;
+        FTransform Transform;
+    };
+    void UpdateOtherTrains(float DeltaTime);
+    FTransform OtherCarTransform(const TArray<TSharedPtr<FJsonValue>>& Data, int32 First) const;
+
+    UPROPERTY(Transient)
+    TMap<int32, TObjectPtr<USceneComponent>> OtherCarAnchors;
+
+    TMap<int32, TArray<FOtherCarSample>> OtherCarSamples;
+    double OtherNewestTime = 0.0;
+    double OtherPlayTime = 0.0;
+
+    // How far behind the newest sample other trains are shown, in seconds.
+    UPROPERTY(EditAnywhere, Category = "OpenBVE", meta = (ClampMin = "0.0", ClampMax = "0.5"))
+    float OtherTrainDelay = 0.06f;
+
     // Route light and background image.
     void ApplyEnvironment(const TSharedPtr<FJsonObject>& Environment);
 
@@ -266,32 +287,23 @@ private:
     UPROPERTY(Transient)
     TObjectPtr<class ADirectionalLight> RouteLight = nullptr;
 
+    UPROPERTY(Transient)
+    TObjectPtr<class ASkyLight> RouteAmbientLight = nullptr;
     // Optional manually assigned shadowless fill light, driven by route .Brightness.
     UPROPERTY(EditInstanceOnly, Category = "OpenBVE")
     TObjectPtr<class ADirectionalLight> RouteFillLight = nullptr;
-
-    UPROPERTY(Transient)
-    TObjectPtr<class ASkyLight> RouteAmbientLight = nullptr;
 
     FString BackgroundKey;
 
     // Brightest the route light may be; .Brightness scales down from this.
     float RouteLightFullIntensity = -1.0f;
     float RouteBrightness = 1.0f;
-
-    // Fill light intensity as a fraction of the main route light (0.05 = 1/20).
     UPROPERTY(EditAnywhere, Category = "OpenBVE", meta = (ClampMin = "0.0", ClampMax = "1.0"))
     float RouteFillLightIntensityRatio = 0.05f;
 
-    // Dimmest the sun and fill light get at .Brightness 0.
+    // Dimmest the sun gets at .Brightness 0.
     UPROPERTY(EditAnywhere, Category = "OpenBVE", meta = (ClampMin = "0.0", ClampMax = "1.0"))
     float MinimumRouteBrightness = 0.05f;
-
-    // Dimmest the unlit route background texture gets at .Brightness 0.
-    UPROPERTY(EditAnywhere, Category = "OpenBVE", meta = (ClampMin = "0.0", ClampMax = "1.0"))
-    float MinimumRouteBackgroundBrightness = 0.05f;
-
-    float CurrentRouteBackgroundBrightness = -1.0f;
     // UV offset already added to each component's vertices (TextureShiftX/YFunction).
     TMap<TWeakObjectPtr<UProceduralMeshComponent>, FVector2D> AppliedTextureShift;
 

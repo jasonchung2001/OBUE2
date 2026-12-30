@@ -26,6 +26,8 @@
 #include "Camera/PlayerCameraManager.h"
 #include "Components/LightComponent.h"
 #include "Engine/DirectionalLight.h"
+#include "Engine/SkyLight.h"
+#include "Components/SkyLightComponent.h"
 
 namespace
 {
@@ -409,7 +411,9 @@ namespace
             return FLinearColor::White;
         }
 
-        // OpenBVE colours are sRGB; converting them makes texture x colour match.
+        const double R = RGBA[0] / 255.0;
+        const double G = RGBA[1] / 255.0;
+        const double B = RGBA[2] / 255.0;
         const double A = RGBA.Num() > 3 ? RGBA[3] / 255.0 : 1.0;
         FLinearColor Result(FColor(
             static_cast<uint8>(RGBA[0]),
@@ -585,6 +589,7 @@ void AOpenBVEObjectImporter::ApplyEnvironment(const TSharedPtr<FJsonObject>& Env
     {
         if (!IsValid(RouteLight))
         {
+            
             // Reuse the level's sun so there are not two. Do not mistake the
             // separately assigned fill light for the route-controlled sun.
             for (TActorIterator<ADirectionalLight> Existing(GetWorld()); Existing; ++Existing)
@@ -611,6 +616,25 @@ void AOpenBVEObjectImporter::ApplyEnvironment(const TSharedPtr<FJsonObject>& Env
                 static_cast<uint8>((*Color)[0]->AsNumber()),
                 static_cast<uint8>((*Color)[1]->AsNumber()),
                 static_cast<uint8>((*Color)[2]->AsNumber()))));
+        }
+    }
+
+    const TArray<TSharedPtr<FJsonValue>>* AmbientColor = nullptr;
+    if (Environment->TryGetArrayField(TEXT("ambientLightColor"), AmbientColor) &&
+        AmbientColor->Num() == 3)
+    {
+        if (IsValid(RouteAmbientLight))
+        {
+            USkyLightComponent* SkyLight = RouteAmbientLight->GetLightComponent();
+            SkyLight->SetMobility(EComponentMobility::Movable);
+            SkyLight->SetLightColor(FLinearColor(FColor(
+                static_cast<uint8>((*AmbientColor)[0]->AsNumber()),
+                static_cast<uint8>((*AmbientColor)[1]->AsNumber()),
+                static_cast<uint8>((*AmbientColor)[2]->AsNumber()))));
+            double AmbientIntensity = 100.0;
+            Environment->TryGetNumberField(TEXT("ambientLightIntensity"), AmbientIntensity);
+            SkyLight->SetIntensity(static_cast<float>(AmbientIntensity));
+            SkyLight->RecaptureSky();
         }
     }
 
@@ -734,10 +758,117 @@ void AOpenBVEObjectImporter::ApplyEnvironment(const TSharedPtr<FJsonObject>& Env
     }
 }
 
+FTransform AOpenBVEObjectImporter::OtherCarTransform(
+    const TArray<TSharedPtr<FJsonValue>>& Data, int32 First) const
+{
+    auto Read = [&Data](int32 Index)
+    {
+        return FVector(Data[Index]->AsNumber(), Data[Index + 1]->AsNumber(), Data[Index + 2]->AsNumber());
+    };
+    return FTransform(
+        FRotationMatrix::MakeFromXZ(
+            ConvertOpenBVENormal(Read(First + 4)), ConvertOpenBVENormal(Read(First + 7))).ToQuat(),
+        ConvertOpenBVEPosition(Read(First + 1)));
+}
+
+void AOpenBVEObjectImporter::UpdateOtherTrains(float DeltaTime)
+{
+    FString Response;
+    while (IsValid(IpcActor) && IpcActor->DequeueOtherTrainStates(Response))
+    {
+        TSharedPtr<FJsonObject> Root;
+        const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Response);
+        const TArray<TSharedPtr<FJsonValue>>* Data = nullptr;
+        double Time = 0.0;
+        if (!FJsonSerializer::Deserialize(Reader, Root) || !Root.IsValid() ||
+            !Root->TryGetNumberField(TEXT("sampleTime"), Time) ||
+            !Root->TryGetArrayField(TEXT("carTransforms"), Data))
+        {
+            continue;
+        }
+        if (Time < OtherNewestTime - 1.0)
+        {
+            // OpenBVE restarted.
+            OtherCarSamples.Reset();
+        }
+        else if (Time <= OtherNewestTime)
+        {
+            continue; // Same frame polled twice.
+        }
+        OtherNewestTime = Time;
+
+        for (int32 First = 0; First + 9 < Data->Num(); First += 10)
+        {
+            TArray<FOtherCarSample>& Samples =
+                OtherCarSamples.FindOrAdd(static_cast<int32>((*Data)[First]->AsNumber()));
+            Samples.Add({ Time, OtherCarTransform(*Data, First) });
+            if (Samples.Num() > 32)
+            {
+                Samples.RemoveAt(0);
+            }
+        }
+    }
+
+    // Play back at an even pace a little behind the newest sample.
+    const double Target = OtherNewestTime - OtherTrainDelay;
+    OtherPlayTime += DeltaTime;
+    if (FMath::Abs(Target - OtherPlayTime) > 0.25)
+    {
+        OtherPlayTime = Target;
+    }
+    else
+    {
+        OtherPlayTime += (Target - OtherPlayTime) * FMath::Min(1.0, 2.0 * DeltaTime);
+    }
+
+    for (const auto& Pair : OtherCarAnchors)
+    {
+        const TArray<FOtherCarSample>* Samples = OtherCarSamples.Find(Pair.Key);
+        if (!Samples || Samples->Num() == 0 || !IsValid(Pair.Value.Get()))
+        {
+            continue;
+        }
+        int32 Next = 0;
+        while (Next < Samples->Num() && (*Samples)[Next].Time < OtherPlayTime)
+        {
+            ++Next;
+        }
+
+        FTransform Result;
+        if (Next == 0)
+        {
+            Result = (*Samples)[0].Transform;
+        }
+        else if (Next == Samples->Num())
+        {
+            Result = Samples->Last().Transform;
+        }
+        else
+        {
+            const FOtherCarSample& A = (*Samples)[Next - 1];
+            const FOtherCarSample& B = (*Samples)[Next];
+            const double Alpha = (OtherPlayTime - A.Time) / (B.Time - A.Time);
+            // Do not sweep across the map when a train is repositioned.
+            if (FVector::DistSquared(A.Transform.GetLocation(), B.Transform.GetLocation()) > FMath::Square(5000.0))
+            {
+                Result = B.Transform;
+            }
+            else
+            {
+                Result.SetLocation(FMath::Lerp(A.Transform.GetLocation(), B.Transform.GetLocation(), Alpha));
+                Result.SetRotation(FQuat::Slerp(A.Transform.GetRotation(), B.Transform.GetRotation(), Alpha));
+            }
+        }
+        Pair.Value->SetWorldTransform(Result);
+    }
+}
+
 void AOpenBVEObjectImporter::Tick(float DeltaTime)
 {
     const double ImporterTickStartSeconds = FPlatformTime::Seconds();
     Super::Tick(DeltaTime);
+
+    UpdateOtherTrains(DeltaTime);
 
     // .Brightness: fade the route sun and optional fill light using the
     // brightness value reported at the train's current track position.
@@ -747,30 +878,43 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
     if (IsValid(RouteLight))
     {
         ULightComponent* Light = RouteLight->GetLightComponent();
-        if (RouteLightFullIntensity < 0.0f)
+        if (IsValid(Light))
         {
-            RouteLightFullIntensity = Light->Intensity;
-        }
-        const float Wanted = RouteLightFullIntensity * BrightnessScale;
-        const float Next = FMath::FInterpTo(Light->Intensity, Wanted, DeltaTime, 8.0f);
-        if (!FMath::IsNearlyEqual(Next, Light->Intensity, 0.001f))
-        {
-            Light->SetIntensity(Next);
+            if (RouteLightFullIntensity < 0.0f)
+            {
+                RouteLightFullIntensity = Light->Intensity;
+            }
+
+            const float Wanted = RouteLightFullIntensity * BrightnessScale;
+            const float Next = FMath::FInterpTo(
+                Light->Intensity, Wanted, DeltaTime, 8.0f);
+
+            if (!FMath::IsNearlyEqual(Next, Light->Intensity, 0.001f))
+            {
+                Light->SetIntensity(Next);
+            }
         }
     }
 
-    if (IsValid(RouteFillLight) && RouteFillLight != RouteLight &&
+    if (IsValid(RouteFillLight) &&
+        RouteFillLight != RouteLight &&
         RouteLightFullIntensity >= 0.0f)
     {
         ULightComponent* FillLight = RouteFillLight->GetLightComponent();
-        // Keep the fill light at a fixed fraction of the main light, while
-        // applying exactly the same route-brightness scaling to both.
-        const float Wanted = RouteLightFullIntensity *
-            RouteFillLightIntensityRatio * BrightnessScale;
-        const float Next = FMath::FInterpTo(FillLight->Intensity, Wanted, DeltaTime, 8.0f);
-        if (!FMath::IsNearlyEqual(Next, FillLight->Intensity, 0.001f))
+        if (IsValid(FillLight))
         {
-            FillLight->SetIntensity(Next);
+            // Keep the fill light at a fixed fraction of the main light,
+            // while applying the same route-brightness scaling to both.
+            const float Wanted = RouteLightFullIntensity *
+                RouteFillLightIntensityRatio * BrightnessScale;
+
+            const float Next = FMath::FInterpTo(
+                FillLight->Intensity, Wanted, DeltaTime, 8.0f);
+
+            if (!FMath::IsNearlyEqual(Next, FillLight->Intensity, 0.001f))
+            {
+                FillLight->SetIntensity(Next);
+            }
         }
     }
 
@@ -780,6 +924,7 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
     {
         const float Wanted = FMath::Lerp(
             MinimumRouteBackgroundBrightness, 1.0f, RouteBrightness);
+
         if (CurrentRouteBackgroundBrightness < 0.0f)
         {
             CurrentRouteBackgroundBrightness = Wanted;
@@ -789,8 +934,10 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
             CurrentRouteBackgroundBrightness = FMath::FInterpTo(
                 CurrentRouteBackgroundBrightness, Wanted, DeltaTime, 8.0f);
         }
+
         const float BackgroundScale = FMath::Clamp(
             CurrentRouteBackgroundBrightness, 0.0f, 1.0f);
+
         BackgroundMaterial->SetVectorParameterValue(
             TEXT("BaseColor"),
             FLinearColor(BackgroundScale, BackgroundScale, BackgroundScale, 1.0f));
@@ -799,10 +946,17 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
     // The background surrounds the viewer and never gets closer.
     if (IsValid(BackgroundMesh))
     {
-        const APlayerController* Player = GetWorld()->GetFirstPlayerController();
-        if (Player && Player->PlayerCameraManager)
+        UWorld* World = GetWorld();
+        if (World != nullptr)
         {
-            BackgroundMesh->SetWorldLocation(Player->PlayerCameraManager->GetCameraLocation());
+            APlayerController* Player = World->GetFirstPlayerController();
+            if (Player != nullptr && Player->PlayerCameraManager != nullptr)
+            {
+                const FVector CameraLocation =
+                    Player->PlayerCameraManager->GetCameraLocation();
+
+                BackgroundMesh->SetWorldLocation(CameraLocation);
+            }
         }
     }
 
@@ -811,16 +965,28 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
     if (IsValid(IpcActor))
     {
         AddTickPrerequisiteActor(IpcActor);
-        for (const FOpenBVECarState& Car : IpcActor->Cars)
+
+        const TArray<FOpenBVECarState>& Cars = IpcActor->Cars;
+
+        for (const FOpenBVECarState& Car : Cars)
         {
             TObjectPtr<USceneComponent>* Anchor = CarAnchors.Find(Car.Index);
-            const FVector Forward = ConvertOpenBVENormal(FVector(Car.DirectionX, Car.DirectionY, Car.DirectionZ));
-            const FVector Up = ConvertOpenBVENormal(FVector(Car.UpX, Car.UpY, Car.UpZ));
-            if (Anchor && IsValid(Anchor->Get()) && !Forward.IsNearlyZero() && !Up.IsNearlyZero())
+
+            const FVector Forward = ConvertOpenBVENormal(
+                FVector(Car.DirectionX, Car.DirectionY, Car.DirectionZ));
+
+            const FVector Up = ConvertOpenBVENormal(
+                FVector(Car.UpX, Car.UpY, Car.UpZ));
+
+            if (Anchor && IsValid(Anchor->Get()) &&
+                !Forward.IsNearlyZero() && !Up.IsNearlyZero())
             {
-                (*Anchor)->SetWorldTransform(FTransform(
+                const FTransform CarTransform(
                     FRotationMatrix::MakeFromXZ(Forward, Up).ToQuat(),
-                    ConvertOpenBVEPosition(FVector(Car.WorldX, Car.WorldY, Car.WorldZ))));
+                    ConvertOpenBVEPosition(
+                        FVector(Car.WorldX, Car.WorldY, Car.WorldZ)));
+
+                (*Anchor)->SetWorldTransform(CarTransform);
             }
         }
     }
@@ -3206,7 +3372,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
                 // Dithered masking suits cut-outs only. Where much of a texture is partly
                 // see-through it shows as dots, so blend those instead.
-                if (bUseTextureAlpha && (bHasMaterialAlpha ||
+                if (!bTrainSnapshot && bUseTextureAlpha && (bHasMaterialAlpha ||
                     TexturePixels->SemiTransparentPixelCount >
                     static_cast<int64>(TexturePixels->Width) * TexturePixels->Height / 20))
                 {
@@ -3860,9 +4026,21 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
     TArray<UProceduralMeshComponent*> PlacedTrainParts;
     TMap<UProceduralMeshComponent*, int32> PartCar;
 
+    // Where each other train's car was when this snapshot was built.
+    TMap<int32, FTransform> OtherCarsAtSnapshot;
+    const TArray<TSharedPtr<FJsonValue>>* OtherData = nullptr;
+    if (bDynamicSnapshot && Snapshot->TryGetArrayField(TEXT("carTransforms"), OtherData))
+    {
+        for (int32 First = 0; First + 9 < OtherData->Num(); First += 10)
+        {
+            OtherCarsAtSnapshot.Add(static_cast<int32>((*OtherData)[First]->AsNumber()),
+                OtherCarTransform(*OtherData, First));
+        }
+    }
+
     // Place every train part with OpenBVE's full ModelMatrix (scale, animation,
     // the part's own offset, car orientation and position), as its renderer does.
-    if (bTrainSnapshot)
+    if (bTrainSnapshot || bDynamicSnapshot)
     {
         const double Side = bInvertOpenBVEHorizontalAxis ? -1.0 : 1.0;
         // Row vectors: OpenBVE (X,Y,Z) -> Unreal (Z, Side*X, Y).
@@ -3903,6 +4081,34 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             FMatrix World = Axes.GetTransposed() * FlipZ * Source * FlipZ * Axes;
             World.SetOrigin(ConvertOpenBVEPosition(FVector(
                 (*M)[12]->AsNumber(), (*M)[13]->AsNumber(), -(*M)[14]->AsNumber())));
+            if (bDynamicSnapshot)
+            {
+                // Only other trains' parts; scenery keeps its existing placement.
+                double CarKey = -1.0;
+                (*Item)->TryGetNumberField(TEXT("carIndex"), CarKey);
+                const int32 Key = static_cast<int32>(CarKey);
+                const FTransform* CarThen = CarKey >= 0.0 ? OtherCarsAtSnapshot.Find(Key) : nullptr;
+                if (!CarThen)
+                {
+                    continue;
+                }
+                USceneComponent* Anchor = OtherCarAnchors.FindRef(Key).Get();
+                if (!IsValid(Anchor))
+                {
+                    Anchor = NewObject<USceneComponent>(this);
+                    Anchor->SetMobility(EComponentMobility::Movable);
+                    Anchor->RegisterComponent();
+                    Anchor->SetWorldTransform(*CarThen);
+                    OtherCarAnchors.Add(Key, Anchor);
+                }
+                const FTransform Relative = FTransform(World).GetRelativeTransform(*CarThen);
+                if ((*Found)->GetAttachParent() != Anchor)
+                {
+                    (*Found)->AttachToComponent(Anchor, FAttachmentTransformRules::KeepWorldTransform);
+                }
+                (*Found)->SetRelativeTransform(Relative);
+                continue;
+            }
             (*Found)->SetWorldTransform(FTransform(World));
             PlacedTrainParts.Add(Found->Get());
             double CarIndex = -1.0;

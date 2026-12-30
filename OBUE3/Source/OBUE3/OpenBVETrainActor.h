@@ -44,6 +44,10 @@ private:
 
     void UpdateHeadlights();
 
+    // One plain attachment point per car for its headlights (no mesh needed).
+    UPROPERTY(Transient)
+    TMap<int32, TObjectPtr<USceneComponent>> HeadlightAnchors;
+
     UPROPERTY()
     TObjectPtr<UStaticMesh> TrainBodyMesh;
 

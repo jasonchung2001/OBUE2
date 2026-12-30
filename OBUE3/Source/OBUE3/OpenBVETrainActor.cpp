@@ -22,254 +22,12 @@ AOpenBVETrainActor::AOpenBVETrainActor()
         );
 
     SetRootComponent(SceneRoot);
-
-
-    // Load train body mesh.
-    static ConstructorHelpers::FObjectFinder<UStaticMesh>
-        TrainBodyMeshAsset(
-            TEXT("/Game/Train/Materials/Body.Body")
-        );
-
-    if (TrainBodyMeshAsset.Succeeded())
-    {
-        TrainBodyMesh = TrainBodyMeshAsset.Object;
-    }
-    else
-    {
-        UE_LOG(
-            LogTemp,
-            Error,
-            TEXT("[OpenBVE] Failed to load train body mesh.")
-        );
-    }
-
-
-    // Load bogie mesh.
-    static ConstructorHelpers::FObjectFinder<UStaticMesh>
-        BogieMeshAsset(
-            TEXT("/Game/Train/Materials/Bogie.Bogie")
-        );
-
-    if (BogieMeshAsset.Succeeded())
-    {
-        BogieMesh = BogieMeshAsset.Object;
-    }
-    else
-    {
-        UE_LOG(
-            LogTemp,
-            Error,
-            TEXT("[OpenBVE] Failed to load bogie mesh.")
-        );
-    }
-
-
-    // Load wheel mesh.
-    static ConstructorHelpers::FObjectFinder<UStaticMesh>
-        WheelMeshAsset(
-            TEXT("/Game/Train/Materials/Wheel.Wheel")
-        );
-
-    if (WheelMeshAsset.Succeeded())
-    {
-        WheelMesh = WheelMeshAsset.Object;
-    }
-    else
-    {
-        UE_LOG(
-            LogTemp,
-            Error,
-            TEXT("[OpenBVE] Failed to load wheel mesh.")
-        );
-    }
 }
 
 
 void AOpenBVETrainActor::CreateCarMeshes(int32 RequiredCount)
 {
-    while (CarMeshes.Num() < RequiredCount)
-    {
-        const int32 CarIndex = CarMeshes.Num();
-
-
-        // --------------------------------------------------
-        // Create car body
-        // --------------------------------------------------
-
-        UStaticMeshComponent* CarMesh =
-            NewObject<UStaticMeshComponent>(
-                this,
-                *FString::Printf(
-                    TEXT("OpenBVECar_%d"),
-                    CarIndex
-                )
-            );
-
-        if (!CarMesh)
-        {
-            break;
-        }
-
-        CarMesh->SetStaticMesh(TrainBodyMesh);
-
-        CarMesh->SetMobility(EComponentMobility::Movable);
-
-        CarMesh->SetCollisionEnabled(
-            ECollisionEnabled::NoCollision
-        );
-
-        CarMesh->SetRelativeScale3D(FVector(1.0));
-
-        CarMesh->SetupAttachment(RootComponent);
-
-        CarMesh->RegisterComponent();
-
-        CarMeshes.Add(CarMesh);
-
-
-        // --------------------------------------------------
-        // Create two bogies
-        // --------------------------------------------------
-
-        const double BogiePositions[2] =
-        {
-            815.0,
-            -815.0
-        };
-
-        for (int32 BogieIndex = 0;
-            BogieIndex < 2;
-            BogieIndex++)
-        {
-            UStaticMeshComponent* BogieComponent =
-                NewObject<UStaticMeshComponent>(
-                    this,
-                    *FString::Printf(
-                        TEXT("OpenBVEBogie_%d_%d"),
-                        CarIndex,
-                        BogieIndex
-                    )
-                );
-
-            if (!BogieComponent)
-            {
-                continue;
-            }
-
-            BogieComponent->SetStaticMesh(BogieMesh);
-
-            BogieComponent->SetMobility(
-                EComponentMobility::Movable
-            );
-
-            BogieComponent->SetCollisionEnabled(
-                ECollisionEnabled::NoCollision
-            );
-
-            BogieComponent->SetRelativeScale3D(
-                FVector(1.0)
-            );
-
-            BogieComponent->SetupAttachment(CarMesh);
-
-            BogieComponent->SetRelativeLocation(
-                FVector(
-                    BogiePositions[BogieIndex],
-                    0.0,
-                    0.0
-                )
-            );
-
-            BogieComponent->RegisterComponent();
-
-            BogieMeshes.Add(BogieComponent);
-            UE_LOG(
-                LogTemp,
-                Warning,
-                TEXT("[OpenBVE] Bogie component %s | Mesh: %s | Registered: %d"),
-                *BogieComponent->GetName(),
-                BogieComponent->GetStaticMesh()
-                ? *BogieComponent->GetStaticMesh()->GetName()
-                : TEXT("NULL"),
-                BogieComponent->IsRegistered()
-            );
-        }
-
-
-        // --------------------------------------------------
-        // Create four wheels
-        // --------------------------------------------------
-
-        const FVector WheelPositions[4] =
-        {
-            FVector(939.0, 0.0, 40.0),
-            FVector(695.0, 0.0, 40.0),
-            FVector(-695.0, 0.0, 40.0),
-            FVector(-939.0, 0.0, 40.0)
-        };
-
-        for (int32 WheelIndex = 0;
-            WheelIndex < 4;
-            WheelIndex++)
-        {
-            UStaticMeshComponent* WheelComponent =
-                NewObject<UStaticMeshComponent>(
-                    this,
-                    *FString::Printf(
-                        TEXT("OpenBVEWheel_%d_%d"),
-                        CarIndex,
-                        WheelIndex
-                    )
-                );
-
-            if (!WheelComponent)
-            {
-                continue;
-            }
-
-            WheelComponent->SetStaticMesh(WheelMesh);
-
-            WheelComponent->SetMobility(
-                EComponentMobility::Movable
-            );
-
-            WheelComponent->SetCollisionEnabled(
-                ECollisionEnabled::NoCollision
-            );
-
-            WheelComponent->SetRelativeScale3D(
-                FVector(1.0)
-            );
-
-            WheelComponent->SetupAttachment(CarMesh);
-
-            WheelComponent->SetRelativeLocation(
-                WheelPositions[WheelIndex]
-            );
-
-            WheelComponent->RegisterComponent();
-
-            WheelMeshes.Add(WheelComponent);
-            UE_LOG(
-                LogTemp,
-                Warning,
-                TEXT("[OpenBVE] Wheel component %s | Mesh: %s | Registered: %d"),
-                *WheelComponent->GetName(),
-                WheelComponent->GetStaticMesh()
-                ? *WheelComponent->GetStaticMesh()->GetName()
-                : TEXT("NULL"),
-                WheelComponent->IsRegistered()
-            );
-        }
-
-
-        UE_LOG(
-            LogTemp,
-            Display,
-            TEXT("[OpenBVE] Created car %d with 2 bogies and 4 wheels."),
-            CarIndex
-        );
-    }
+   
 }
 
 
@@ -358,10 +116,31 @@ void AOpenBVETrainActor::UpdateHeadlights()
         const int32 Id = Headlight.Id;
         const int32 CarIndex = Headlight.CarIndex;
 
-        if (!CarMeshes.IsValidIndex(CarIndex) ||
-            !IsValid(CarMeshes[CarIndex]))
+        const FOpenBVECarState* Car = IpcActor->Cars.FindByPredicate(
+            [CarIndex](const FOpenBVECarState& State) { return State.Index == CarIndex; });
+        if (!Car)
         {
             continue;
+        }
+
+        USceneComponent* Anchor = HeadlightAnchors.FindRef(CarIndex).Get();
+        if (!IsValid(Anchor))
+        {
+            Anchor = NewObject<USceneComponent>(this);
+            Anchor->SetMobility(EComponentMobility::Movable);
+            Anchor->SetupAttachment(RootComponent);
+            Anchor->RegisterComponent();
+            HeadlightAnchors.Add(CarIndex, Anchor);
+        }
+
+        // Follow the car body, OpenBVE (X,Y,Z) -> Unreal (Z,X,Y).
+        const FVector Forward(Car->DirectionZ, Car->DirectionX, Car->DirectionY);
+        const FVector Up(Car->UpZ, Car->UpX, Car->UpY);
+        if (!Forward.IsNearlyZero() && !Up.IsNearlyZero())
+        {
+            Anchor->SetWorldLocationAndRotation(
+                FVector(Car->WorldZ, Car->WorldX, Car->WorldY) * 100.0,
+                FRotationMatrix::MakeFromXZ(Forward, Up).Rotator());
         }
 
         ActiveHeadlightIds.Add(Id);
@@ -387,17 +166,14 @@ void AOpenBVETrainActor::UpdateHeadlights()
             }
 
             Light->SetMobility(EComponentMobility::Movable);
-            Light->SetupAttachment(CarMeshes[CarIndex]);
+            Light->SetupAttachment(Anchor);
             Light->RegisterComponent();
 
             HeadlightComponents.Add(Id, Light);
         }
-        else if (Light->GetAttachParent() != CarMeshes[CarIndex])
+        else if (Light->GetAttachParent() != Anchor)
         {
-            Light->AttachToComponent(
-                CarMeshes[CarIndex],
-                FAttachmentTransformRules::KeepRelativeTransform
-            );
+            Light->AttachToComponent(Anchor, FAttachmentTransformRules::KeepRelativeTransform);
         }
 
         // OpenBVE (X,Y,Z) -> Unreal (Z,X,Y), metres -> centimetres.

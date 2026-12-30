@@ -279,6 +279,9 @@ public:
     // True while texture requests are still waiting to be sent.
     bool HasQueuedTextureRequests() const;
 
+    // Raw car states of other trains, oldest first.
+    bool DequeueOtherTrainStates(FString& OutResponse);
+
     // Called by the importer only after the handed-off snapshot revision is fully processed.
     void NotifySnapshotImportComplete(
         bool bTrainSnapshot,
