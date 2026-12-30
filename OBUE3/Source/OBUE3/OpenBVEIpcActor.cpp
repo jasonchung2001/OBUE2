@@ -229,7 +229,7 @@ public:
             while (!bStopRequested && !bSimulationReady)
             {
                 FString StateResponse;
-                if (!SendRequest("{\\"type\\":\\"getTrainState\\"}\\n", StateResponse, 10.0))
+                if (!SendRequest("{\"type\":\"getTrainState\"}\n", StateResponse, 10.0))
                 {
                     if (!bStopRequested)
                     {
