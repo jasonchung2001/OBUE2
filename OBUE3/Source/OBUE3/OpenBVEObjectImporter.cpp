@@ -3286,10 +3286,10 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                     // Additive materials retain their dedicated blend-mode template.
                     ParentMaterial = AdditiveMaterialTemplate.Get();
                 }
-                else if (bTrainSnapshot &&
-                    !DaytimeTextureId.IsEmpty() &&
-                    !NighttimeTextureId.IsEmpty() &&
-                    DaytimeTextureId == NighttimeTextureId)
+                else if (bTrainSnapshot && (bIsEmissive ||
+                    (!DaytimeTextureId.IsEmpty() &&
+                        !NighttimeTextureId.IsEmpty() &&
+                        DaytimeTextureId == NighttimeTextureId)))
                 {
                     // When day and night use the same texture, retain the
                     // original unlit appearance. Different day/night textures
