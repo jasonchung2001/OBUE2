@@ -50,6 +50,9 @@ namespace OpenBve {
 
 		internal static NewRenderer Renderer;
 
+		/// <summary>Whether OpenBVE should run simulation and IPC without drawing its own 3D scene.</summary>
+		internal static bool DisableRendering;
+
 		internal static Sounds Sounds;
 
 		internal static CurrentRoute CurrentRoute;
