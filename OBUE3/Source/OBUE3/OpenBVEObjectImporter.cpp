@@ -2572,7 +2572,10 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             TEXT("daytimeNighttimeBlend"),
             DaytimeNighttimeBlendValue);
 
-        const float NightBlend = bTrainSnapshot
+        // Train interiors should retain their daytime appearance regardless
+        // of the route's day/night blend. They are rendered with an unlit
+        // material and must not darken as the exterior lighting changes.
+        const float NightBlend = bTrainSnapshot && !bIsInterior
             ? FMath::Clamp(
                 static_cast<float>(DaytimeNighttimeBlendValue) / 255.0f,
                 0.0f,
@@ -3285,6 +3288,40 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                 {
                     // Additive materials retain their dedicated blend-mode template.
                     ParentMaterial = AdditiveMaterialTemplate.Get();
+                }
+                else if (bTrainSnapshot && bIsInterior)
+                {
+                    // Cab/interior faces are always visible in their authored
+                    // appearance: bypass scene lighting and the day/night blend.
+                    // Preserve the appropriate unlit transparency mode.
+                    if (bHasMaterialAlpha &&
+                        IsValid(TranslucentUnlitMaterialTemplate))
+                    {
+                        ParentMaterial = TranslucentUnlitMaterialTemplate.Get();
+                    }
+                    else if (bUseTextureAlpha &&
+                        IsValid(MaskedUnlitMaterialTemplate))
+                    {
+                        ParentMaterial = MaskedUnlitMaterialTemplate.Get();
+                    }
+                    else if (IsValid(UnlitMaterialTemplate))
+                    {
+                        ParentMaterial = UnlitMaterialTemplate.Get();
+                    }
+                    else if (bUseTextureAlpha &&
+                        IsValid(MaskedDitherMaterialTemplate))
+                    {
+                        ParentMaterial = MaskedDitherMaterialTemplate.Get();
+                    }
+                    else if ((bHasMaterialAlpha || bUseTextureAlpha) &&
+                        IsValid(TranslucentMaterialTemplate))
+                    {
+                        ParentMaterial = TranslucentMaterialTemplate.Get();
+                    }
+                    else if (IsValid(TexturedMaterialTemplate))
+                    {
+                        ParentMaterial = TexturedMaterialTemplate.Get();
+                    }
                 }
                 else if (bTrainSnapshot &&
                     !DaytimeTextureId.IsEmpty() &&
