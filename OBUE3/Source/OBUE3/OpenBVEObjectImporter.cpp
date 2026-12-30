@@ -26,8 +26,6 @@
 #include "Camera/PlayerCameraManager.h"
 #include "Components/LightComponent.h"
 #include "Engine/DirectionalLight.h"
-#include "Engine/SkyLight.h"
-#include "Components/SkyLightComponent.h"
 
 namespace
 {
@@ -411,11 +409,14 @@ namespace
             return FLinearColor::White;
         }
 
-        const double R = RGBA[0] / 255.0;
-        const double G = RGBA[1] / 255.0;
-        const double B = RGBA[2] / 255.0;
+        // OpenBVE colours are sRGB; converting them makes texture x colour match.
         const double A = RGBA.Num() > 3 ? RGBA[3] / 255.0 : 1.0;
-        return FLinearColor(R, G, B, A);
+        FLinearColor Result(FColor(
+            static_cast<uint8>(RGBA[0]),
+            static_cast<uint8>(RGBA[1]),
+            static_cast<uint8>(RGBA[2])));
+        Result.A = A;
+        return Result;
     }
 
     static void AddFaceCorner(
@@ -599,32 +600,6 @@ void AOpenBVEObjectImporter::ApplyEnvironment(const TSharedPtr<FJsonObject>& Env
                 static_cast<uint8>((*Color)[0]->AsNumber()),
                 static_cast<uint8>((*Color)[1]->AsNumber()),
                 static_cast<uint8>((*Color)[2]->AsNumber()))));
-        }
-    }
-
-    const TArray<TSharedPtr<FJsonValue>>* AmbientColor = nullptr;
-    if (Environment->TryGetArrayField(TEXT("ambientLightColor"), AmbientColor) &&
-        AmbientColor->Num() == 3)
-    {
-        if (!IsValid(RouteAmbientLight))
-        {
-            // Reuse the level's Sky Light when available.
-            TActorIterator<ASkyLight> Existing(GetWorld());
-            RouteAmbientLight = Existing ? *Existing : GetWorld()->SpawnActor<ASkyLight>();
-        }
-
-        if (IsValid(RouteAmbientLight))
-        {
-            USkyLightComponent* SkyLight = RouteAmbientLight->GetLightComponent();
-            SkyLight->SetMobility(EComponentMobility::Movable);
-            SkyLight->SetLightColor(FLinearColor(FColor(
-                static_cast<uint8>((*AmbientColor)[0]->AsNumber()),
-                static_cast<uint8>((*AmbientColor)[1]->AsNumber()),
-                static_cast<uint8>((*AmbientColor)[2]->AsNumber()))));
-            double AmbientIntensity = 100.0;
-            Environment->TryGetNumberField(TEXT("ambientLightIntensity"), AmbientIntensity);
-            SkyLight->SetIntensity(static_cast<float>(AmbientIntensity));
-            SkyLight->RecaptureSky();
         }
     }
 
@@ -3180,7 +3155,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
                 // Dithered masking suits cut-outs only. Where much of a texture is partly
                 // see-through it shows as dots, so blend those instead.
-                if (!bTrainSnapshot && bUseTextureAlpha && (bHasMaterialAlpha ||
+                if (bUseTextureAlpha && (bHasMaterialAlpha ||
                     TexturePixels->SemiTransparentPixelCount >
                     static_cast<int64>(TexturePixels->Width) * TexturePixels->Height / 20))
                 {
