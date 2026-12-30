@@ -231,7 +231,7 @@ public:
                 // getTrainState is hosted on OpenBVE.Simulation.State, not
                 // the main OpenBVE.Simulation pipe used for snapshots.
                 static const wchar_t* StatePipeName =
-                    L"\\.\pipe\OpenBVE.Simulation.State";
+                    L"\\\\.\\pipe\\OpenBVE.Simulation.State";
                 static const char* StateRequest =
                     "{\"type\":\"getTrainState\"}\n";
 
