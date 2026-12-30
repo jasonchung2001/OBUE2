@@ -585,9 +585,20 @@ void AOpenBVEObjectImporter::ApplyEnvironment(const TSharedPtr<FJsonObject>& Env
     {
         if (!IsValid(RouteLight))
         {
-            // Reuse the level's sun so there are not two.
-            TActorIterator<ADirectionalLight> Existing(GetWorld());
-            RouteLight = Existing ? *Existing : GetWorld()->SpawnActor<ADirectionalLight>();
+            // Reuse the level's sun so there are not two. Do not mistake the
+            // separately assigned fill light for the route-controlled sun.
+            for (TActorIterator<ADirectionalLight> Existing(GetWorld()); Existing; ++Existing)
+            {
+                if (*Existing != RouteFillLight)
+                {
+                    RouteLight = *Existing;
+                    break;
+                }
+            }
+            if (!IsValid(RouteLight))
+            {
+                RouteLight = GetWorld()->SpawnActor<ADirectionalLight>();
+            }
         }
         const FVector ToSun = ConvertOpenBVENormal(FVector(
             (*Direction)[0]->AsNumber(), (*Direction)[1]->AsNumber(), (*Direction)[2]->AsNumber()));
@@ -728,7 +739,11 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
     const double ImporterTickStartSeconds = FPlatformTime::Seconds();
     Super::Tick(DeltaTime);
 
-    // .Brightness: fade the sun towards the value at the train's position.
+    // .Brightness: fade the route sun and optional fill light using the
+    // brightness value reported at the train's current track position.
+    const float BrightnessScale =
+        FMath::Lerp(MinimumRouteBrightness, 1.0f, RouteBrightness);
+
     if (IsValid(RouteLight))
     {
         ULightComponent* Light = RouteLight->GetLightComponent();
@@ -736,12 +751,26 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
         {
             RouteLightFullIntensity = Light->Intensity;
         }
-        const float Wanted = RouteLightFullIntensity *
-            FMath::Lerp(MinimumRouteBrightness, 1.0f, RouteBrightness);
+        const float Wanted = RouteLightFullIntensity * BrightnessScale;
         const float Next = FMath::FInterpTo(Light->Intensity, Wanted, DeltaTime, 8.0f);
         if (!FMath::IsNearlyEqual(Next, Light->Intensity, 0.001f))
         {
             Light->SetIntensity(Next);
+        }
+    }
+
+    if (IsValid(RouteFillLight) && RouteFillLight != RouteLight)
+    {
+        ULightComponent* FillLight = RouteFillLight->GetLightComponent();
+        if (RouteFillLightFullIntensity < 0.0f)
+        {
+            RouteFillLightFullIntensity = FillLight->Intensity;
+        }
+        const float Wanted = RouteFillLightFullIntensity * BrightnessScale;
+        const float Next = FMath::FInterpTo(FillLight->Intensity, Wanted, DeltaTime, 8.0f);
+        if (!FMath::IsNearlyEqual(Next, FillLight->Intensity, 0.001f))
+        {
+            FillLight->SetIntensity(Next);
         }
     }
 
