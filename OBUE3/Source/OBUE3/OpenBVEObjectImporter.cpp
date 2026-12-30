@@ -3284,7 +3284,9 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
                 UMaterialInterface* ParentMaterial = nullptr;
 
-                if (bIsAdditive && IsValid(AdditiveMaterialTemplate))
+                if (!(bTrainSnapshot && bIsInterior) &&
+                    bIsAdditive &&
+                    IsValid(AdditiveMaterialTemplate))
                 {
                     // Additive materials retain their dedicated blend-mode template.
                     ParentMaterial = AdditiveMaterialTemplate.Get();
