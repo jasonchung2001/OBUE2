@@ -83,7 +83,77 @@ namespace OpenBve
 			{
 				latestTrainState = state;
 			}
+
+			RefreshOtherTrainStates();
 		}
+		// Other trains (AI and Track Following Objects), sampled once per frame.
+		private static readonly Dictionary<CarBase, int> OtherCarKeys = new Dictionary<CarBase, int>();
+		private static readonly System.Diagnostics.Stopwatch OtherClock = System.Diagnostics.Stopwatch.StartNew();
+		private static double latestOtherTime;
+		private static double[] latestOtherCars = new double[0];
+
+		private static IEnumerable<TrainBase> OtherTrains()
+		{
+			var manager = Program.TrainManager;
+			if (manager == null)
+			{
+				return Enumerable.Empty<TrainBase>();
+			}
+
+			return manager.Trains.Concat(manager.TFOs.OfType<TrainBase>())
+				.Where(t => t != null && t.Cars != null && t != TrainManagerBase.PlayerTrain);
+		}
+
+		private static int OtherCarKey(CarBase car)
+		{
+			if (!OtherCarKeys.TryGetValue(car, out int key))
+			{
+				key = OtherCarKeys.Count;
+				OtherCarKeys[car] = key;
+			}
+
+			return key;
+		}
+
+		private static void RefreshOtherTrainStates()
+		{
+			// Ten numbers per car: key, position, forward, up (the car body frame).
+			var cars = new List<double>();
+			foreach (var train in OtherTrains())
+			{
+				foreach (var car in train.Cars)
+				{
+					if (car == null)
+					{
+						continue;
+					}
+
+					var direction = car.FrontAxle.Follower.WorldPosition - car.RearAxle.Follower.WorldPosition;
+					double lengthSquared = direction.NormSquared();
+					if (lengthSquared == 0.0)
+					{
+						continue;
+					}
+
+					direction *= 1.0 / Math.Sqrt(lengthSquared);
+					var origin = 0.5 * (car.FrontAxle.Follower.WorldPosition + car.RearAxle.Follower.WorldPosition);
+					origin -= direction * (0.5 * (car.FrontAxle.Position + car.RearAxle.Position));
+
+					cars.AddRange(new double[]
+					{
+						OtherCarKey(car), origin.X, origin.Y, origin.Z,
+						direction.X, direction.Y, direction.Z, car.Up.X, car.Up.Y, car.Up.Z
+					});
+				}
+			}
+
+			lock (StateLock)
+			{
+				latestOtherTime = OtherClock.Elapsed.TotalSeconds;
+				latestOtherCars = cars.ToArray();
+			}
+		}
+
 		public static void RefreshCameraState()
 		{
 			if (Program.Renderer == null)
@@ -188,7 +258,7 @@ namespace OpenBve
 			if (SentDynamic.TryGetValue(state, out SentScenery last) &&
 				ReferenceEquals(last.Prototype, state.Prototype) && last.Blend == blend &&
 				unchecked(now - last.Tick) < 2000 + instanceId % 20 * 100 &&
-				matrix.SequenceEqual(last.Matrix))
+				(OtherStaticParts.Contains(state) || matrix.SequenceEqual(last.Matrix)))
 			{
 				return true;
 			}
@@ -609,7 +679,18 @@ namespace OpenBve
 		[DataContract]
 		private class IpcResponse
 		{
+			[DataMember(Name = "sampleTime", EmitDefaultValue = false)]
+			public double SampleTime { get; set; }
 
+			[DataMember(Name = "carTransforms", EmitDefaultValue = false)]
+			public double[] OtherCarTransforms { get; set; }
+
+
+			[DataMember(Name = "headlights")]
+			public List<TrainManager.HeadlightWorldState> Headlights
+			{
+				get; set;
+			}
 			[DataMember(Name = "type")]
 			public string Type
 			{
@@ -860,6 +941,7 @@ namespace OpenBve
 			StartChannel(".State", "getTrainState");
 			StartChannel(".Dynamic", "getDynamicObjectSnapshot");
 			StartChannel(".Train", "getTrainObjectSnapshot");
+			StartChannel(".Others", "getOtherTrainStates");
 		}
 
 		public static void Stop()
@@ -942,6 +1024,8 @@ namespace OpenBve
 
 		private static volatile bool resetDynamicChannel;
 		private static volatile bool resetTrainChannel;
+		// Parts of other trains that move only with their car.
+		private static readonly HashSet<ObjectState> OtherStaticParts = new HashSet<ObjectState>();
 		private static readonly Dictionary<ObjectState, int> TrainObjectCar = new Dictionary<ObjectState, int>();
 
 		private static void StartChannel(string suffix, string requestType)
@@ -1209,6 +1293,8 @@ namespace OpenBve
 					UpZ = state.UpZ,
 					Cars = state.Cars ?? new List<CarWorldState>(),
 					Camera = cameraState,
+					Headlights = state.Headlights ??
+	new List<TrainManager.HeadlightWorldState>(),
 				};
 			}
 
@@ -1233,6 +1319,21 @@ namespace OpenBve
 					SessionId = CurrentSessionId,
 					StaticObjects = scenery
 				};
+			}
+
+			if (request.Type == "getOtherTrainStates")
+			{
+				lock (StateLock)
+				{
+					return new IpcResponse
+					{
+						Type = "otherTrainStates",
+						Status = "ok",
+						SessionId = CurrentSessionId,
+						SampleTime = latestOtherTime,
+						OtherCarTransforms = latestOtherCars
+					};
+				}
 			}
 
 			if (request.Type == "getDynamicObjectSnapshot")
@@ -1261,11 +1362,53 @@ namespace OpenBve
 							Program.Renderer.VisibleObjects.Objects.ContainsKey(state))
 						.ToList();
 
+				// In the cab view, nothing else belonging to our own train is scenery.
+				// Unreal does not hide scenery, so these would flash up outside the cab.
+				var cameraMode = Program.Renderer.Camera.CurrentMode;
+				if (cameraMode == OpenBveApi.Runtime.CameraViewMode.Interior ||
+					cameraMode == OpenBveApi.Runtime.CameraViewMode.InteriorLookAhead)
+				{
+					HashSet<ObjectState> ownTrain = GetAllPlayerTrainObjects();
+					visibleDynamicObjects.RemoveAll(ownTrain.Contains);
+				}
+
 				if (resetDynamicChannel)
 				{
 					resetDynamicChannel = false;
 					SentDynamic.Clear();
 					SentDynamicMeshIds.Clear();
+				}
+
+				// Which car of which other train each animated part belongs to.
+				TrainObjectCar.Clear();
+				OtherStaticParts.Clear();
+				foreach (var train in OtherTrains())
+				{
+					foreach (var car in train.Cars)
+					{
+						if (car == null)
+						{
+							continue;
+						}
+
+						var parts = new List<ObjectState>();
+						var unused = new HashSet<ObjectState>();
+						AddCarSectionObjects(parts, unused, car, CarSectionType.Exterior, false);
+						foreach (var part in parts)
+						{
+							TrainObjectCar[part] = OtherCarKey(car);
+						}
+
+						foreach (var element in car.CarSections.Values
+							.SelectMany(x => x.Groups ?? Enumerable.Empty<ElementsGroup>().ToArray())
+							.SelectMany(g => g.Elements ?? new AnimatedObject[0]))
+						{
+							if (element?.internalObject != null && IsStaticElement(element))
+							{
+								OtherStaticParts.Add(element.internalObject);
+							}
+						}
+					}
 				}
 
 				// Forget parts that left view, so they are sent again when they return.
@@ -1278,16 +1421,23 @@ namespace OpenBve
 					}
 				}
 
+				StaticObjectSnapshot dynamicSnapshot = BuildObjectSnapshot(
+						visibleDynamicObjects,
+						false,
+						null,
+						DynamicInstanceIds);
+				lock (StateLock)
+				{
+					// The sample taken when these objects were last placed.
+					dynamicSnapshot.CarTransforms = latestOtherCars;
+				}
+
 				return new IpcResponse
 				{
 					Type = "dynamicObjectSnapshot",
 					Status = "ok",
 					SessionId = CurrentSessionId,
-					DynamicObjects = BuildObjectSnapshot(
-						visibleDynamicObjects,
-						false,
-						null,
-						DynamicInstanceIds)
+					DynamicObjects = dynamicSnapshot
 				};
 			}
 
@@ -1569,8 +1719,17 @@ namespace OpenBve
 			// Direction towards the light, in OpenBVE world coordinates.
 			[DataMember(Name = "lightDirection")] public double[] LightDirection { get; set; }
 			[DataMember(Name = "lightColor")] public int[] LightColor { get; set; }
-			[DataMember(Name = "ambientLightColor")] public int[] AmbientLightColor { get; set; }
-		[DataMember(Name = "ambientLightIntensity")] public double AmbientLightIntensity { get; set; }
+			[DataMember(Name = "ambientLightColor")]
+			public int[] AmbientLightColor
+			{
+				get; set;
+			}
+
+			[DataMember(Name = "ambientLightIntensity")]
+			public double AmbientLightIntensity
+			{
+				get; set;
+			}
 			[DataMember(Name = "backgroundTextureId")] public string BackgroundTextureId { get; set; }
 			[DataMember(Name = "backgroundWidth")] public int BackgroundWidth { get; set; }
 			[DataMember(Name = "backgroundHeight")] public int BackgroundHeight { get; set; }
@@ -1579,10 +1738,9 @@ namespace OpenBve
 			[DataMember(Name = "backgroundDistance")] public double BackgroundDistance { get; set; }
 		}
 
-		// Cache the route's .Brightness points in track order. The route element
-		// collection can be populated after it is first created, so track both the
-		// route identity and the number of brightness events as cache invalidators.
+		// The route's .Brightness points in track order, rebuilt when the route changes.
 		private static object brightnessSource;
+
 		private static object brightnessRoute;
 		private static int brightnessElementCount = -1;
 		private static int brightnessEventCount = -1;
@@ -1605,8 +1763,6 @@ namespace OpenBve
 				return null;
 			}
 
-			// Count current brightness events on every call. This catches route
-			// loading that appends or populates events without replacing Elements.
 			int currentEventCount = 0;
 			foreach (var element in elements)
 			{
@@ -1621,6 +1777,7 @@ namespace OpenBve
 				!ReferenceEquals(brightnessSource, elements) ||
 				brightnessElementCount != elements.Length ||
 				brightnessEventCount != currentEventCount;
+
 
 			if (rebuildCache)
 			{
@@ -1655,7 +1812,8 @@ namespace OpenBve
 			// Same camera position as the renderer uses for visibility.
 			double position = renderer.CameraTrackFollower.TrackPosition + renderer.Camera.Alignment.Position.Z;
 
-			// Find the last brightness event at or before the camera position.
+
+			// Find the first point beyond the camera.
 			int low = 0;
 			int high = BrightnessPoints.Count;
 			while (low < high)
@@ -1673,20 +1831,25 @@ namespace OpenBve
 
 			if (low == 0)
 			{
-				return BrightnessPoints[0].Value.PreviousBrightness;
+				return BrightnessPoints[0].Value.PreviousBrightness / 255.0;
 			}
 
 			var last = BrightnessPoints[low - 1];
 			if (last.Value.NextDistance <= 0.0)
 			{
-				return last.Value.CurrentBrightness;
+				return last.Value.CurrentBrightness / 255.0;
 			}
 
 			double t = Math.Min(1.0, (position - last.Key) / last.Value.NextDistance);
-			return last.Value.CurrentBrightness * (1.0 - t) + last.Value.NextBrightness * t;
+
+			double brightness =
+				last.Value.CurrentBrightness * (1.0 - t) +
+				last.Value.NextBrightness * t;
+
+			return brightness / 255.0;
 		}
 
-				private static EnvironmentData BuildEnvironment()
+		private static EnvironmentData BuildEnvironment()
 		{
 			var route = Program.CurrentRoute;
 			if (route == null)
@@ -1696,17 +1859,20 @@ namespace OpenBve
 
 			var light = route.Atmosphere.LightPosition;
 			var color = route.Atmosphere.DiffuseLightColor;
+
+			var Ambientcolor = route.Atmosphere.AmbientLightColor;
+			var AmbientIntensity = route.Atmosphere.AmbientLightIntensity;
 			var data = new EnvironmentData
 			{
 				LightDirection = new double[] { light.X, light.Y, light.Z },
 				LightColor = new int[] { color.R, color.G, color.B },
 				AmbientLightColor = new int[]
 				{
-					route.Atmosphere.AmbientLightColor.R,
-					route.Atmosphere.AmbientLightColor.G,
-					route.Atmosphere.AmbientLightColor.B
+					Ambientcolor.R,
+					Ambientcolor.G,
+					Ambientcolor.B,
 				},
-				AmbientLightIntensity = route.Atmosphere.AmbientLightIntensity
+				AmbientLightIntensity = AmbientIntensity
 			};
 
 			// Image backgrounds only; 3D background objects are not exported.
@@ -2216,6 +2382,60 @@ namespace OpenBve
 			return result;
 		}
 
+		// Every section and group of the player's train and bogies, shown or not.
+		private static HashSet<ObjectState> GetAllPlayerTrainObjects()
+		{
+			var result = new HashSet<ObjectState>();
+			var train = TrainManagerBase.PlayerTrain;
+			if (train?.Cars == null)
+			{
+				return result;
+			}
+
+			foreach (var car in train.Cars)
+			{
+				if (car == null)
+				{
+					continue;
+				}
+
+				IEnumerable<CarSection> sections = car.CarSections.Values;
+				foreach (var bogie in new[] { car.FrontBogie, car.RearBogie })
+				{
+					if (bogie?.CarSections != null)
+					{
+						sections = sections.Concat(bogie.CarSections);
+					}
+				}
+
+				foreach (var section in sections)
+				{
+					if (section?.Groups == null)
+					{
+						continue;
+					}
+
+					foreach (var group in section.Groups)
+					{
+						if (group?.Elements == null)
+						{
+							continue;
+						}
+
+						foreach (var element in group.Elements)
+						{
+							if (element?.internalObject != null)
+							{
+								result.Add(element.internalObject);
+							}
+						}
+					}
+				}
+			}
+
+			return result;
+		}
+
 		private static void AddCarSectionObjects(
 			List<ObjectState> result,
 			HashSet<ObjectState> interiorObjects,
@@ -2505,7 +2725,7 @@ var matrix = state.ModelMatrix;
                {
 	InstanceId = currentInstanceId,
 	MeshId = meshId,
-CarIndex = ReferenceEquals(stableInstanceIds, TrainInstanceIds) && TrainObjectCar.TryGetValue(state, out int carOfObject)
+CarIndex = !ReferenceEquals(stableInstanceIds, StaticInstanceIds) && TrainObjectCar.TryGetValue(state, out int carOfObject)
 	? carOfObject
 	: -1,
 TextureOffset = state.TextureTranslation.Row3.X == 0.0 && state.TextureTranslation.Row3.Y == 0.0
