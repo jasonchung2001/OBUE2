@@ -24,6 +24,12 @@ namespace OpenBve
 					string value = Arguments[i].Substring(equals + 1).Trim(new char[] { });
 					switch (key)
 					{
+						case "/norender":
+							if (value.ToLowerInvariant() == "true" || value.ToLowerInvariant() == "1")
+							{
+								Program.DisableRendering = true;
+							}
+							break;
 						case "/route":
 							Result.RouteFile = value;
 							Result.RouteEncoding = TextEncoding.GetSystemEncodingFromFile(Result.RouteFile);
