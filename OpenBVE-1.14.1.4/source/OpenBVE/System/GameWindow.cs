@@ -131,8 +131,11 @@ namespace OpenBve
 				{
 					Thread.Sleep(10);
 				}
-				Program.Renderer.RenderScene(TimeElapsed, RealTimeElapsed);
-				SwapBuffers();
+				if (!Program.DisableRendering)
+				{
+					Program.Renderer.RenderScene(TimeElapsed, RealTimeElapsed);
+					SwapBuffers();
+				}
 				if (MainLoop.Quit != QuitMode.ContinueGame)
 				{
 					Close();
@@ -271,9 +274,12 @@ namespace OpenBve
 			{
 				Program.Renderer.Lighting.UpdateLighting(Program.CurrentRoute.SecondsSinceMidnight, Program.CurrentRoute.LightDefinitions);
 			}
-			Program.Renderer.RenderScene(TimeElapsed, RealTimeElapsed);
+			if (!Program.DisableRendering)
+			{
+				Program.Renderer.RenderScene(TimeElapsed, RealTimeElapsed);
+				Program.Renderer.GameWindow.SwapBuffers();
+			}
 			Program.Sounds.Update(TimeElapsed);
-			Program.Renderer.GameWindow.SwapBuffers();
 			Game.UpdateBlackBox();
 			// pause/menu
 			
