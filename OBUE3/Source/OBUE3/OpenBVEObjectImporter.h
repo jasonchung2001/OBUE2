@@ -286,6 +286,12 @@ private:
     // Dimmest the sun and fill light get at .Brightness 0.
     UPROPERTY(EditAnywhere, Category = "OpenBVE", meta = (ClampMin = "0.0", ClampMax = "1.0"))
     float MinimumRouteBrightness = 0.05f;
+
+    // Dimmest the unlit route background texture gets at .Brightness 0.
+    UPROPERTY(EditAnywhere, Category = "OpenBVE", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+    float MinimumRouteBackgroundBrightness = 0.05f;
+
+    float CurrentRouteBackgroundBrightness = -1.0f;
     // UV offset already added to each component's vertices (TextureShiftX/YFunction).
     TMap<TWeakObjectPtr<UProceduralMeshComponent>, FVector2D> AppliedTextureShift;
 
