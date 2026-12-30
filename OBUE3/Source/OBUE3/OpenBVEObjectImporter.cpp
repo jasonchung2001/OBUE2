@@ -774,6 +774,28 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
         }
     }
 
+    // The sky/background uses an unlit material, so dim its texture explicitly
+    // with route .Brightness rather than relying on the Directional Lights.
+    if (IsValid(BackgroundMaterial))
+    {
+        const float Wanted = FMath::Lerp(
+            MinimumRouteBackgroundBrightness, 1.0f, RouteBrightness);
+        if (CurrentRouteBackgroundBrightness < 0.0f)
+        {
+            CurrentRouteBackgroundBrightness = Wanted;
+        }
+        else
+        {
+            CurrentRouteBackgroundBrightness = FMath::FInterpTo(
+                CurrentRouteBackgroundBrightness, Wanted, DeltaTime, 8.0f);
+        }
+        const float BackgroundScale = FMath::Clamp(
+            CurrentRouteBackgroundBrightness, 0.0f, 1.0f);
+        BackgroundMaterial->SetVectorParameterValue(
+            TEXT("BaseColor"),
+            FLinearColor(BackgroundScale, BackgroundScale, BackgroundScale, 1.0f));
+    }
+
     // The background surrounds the viewer and never gets closer.
     if (IsValid(BackgroundMesh))
     {
