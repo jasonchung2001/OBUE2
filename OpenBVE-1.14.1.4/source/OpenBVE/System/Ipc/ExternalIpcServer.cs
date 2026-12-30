@@ -70,6 +70,8 @@ namespace OpenBve
 		private static TrainManager.PlayerTrainState latestTrainState;
 		private static CameraWorldState latestCameraState;
 
+		private static TrainManager.PlayerTrainState pendingTrainState;
+
 		public static void RefreshTrainState()
 		{
 			TrainManager.PlayerTrainState state = null;
@@ -79,10 +81,8 @@ namespace OpenBve
 				state = Program.TrainManager.GetPlayerTrainState();
 			}
 
-			lock (StateLock)
-			{
-				latestTrainState = state;
-			}
+			// Published together with the camera, by RefreshCameraState.
+			pendingTrainState = state;
 
 			RefreshOtherTrainStates();
 		}
@@ -189,8 +189,11 @@ namespace OpenBve
 	camera.CurrentMode == OpenBveApi.Runtime.CameraViewMode.InteriorLookAhead
 			};
 
+			// One lock for both: the state pipe must never pair a new train
+			// position with the previous frame's camera.
 			lock (StateLock)
 			{
+				latestTrainState = pendingTrainState;
 				latestCameraState = state;
 			}
 		}
@@ -1394,6 +1397,7 @@ namespace OpenBve
 						var parts = new List<ObjectState>();
 						var unused = new HashSet<ObjectState>();
 						AddCarSectionObjects(parts, unused, car, CarSectionType.Exterior, false);
+						AddRunningGear(parts, car);
 						foreach (var part in parts)
 						{
 							TrainObjectCar[part] = OtherCarKey(car);
@@ -2279,6 +2283,9 @@ namespace OpenBve
 					CarSectionType.Interior,
 					true);
 
+				// Couplers and bogies belong to this car, not to the scenery.
+				AddRunningGear(result, car);
+
 				for (int i = objectsBeforeCar; i < result.Count; i++)
 				{
 					TrainObjectCar[result[i]] = car.Index;
@@ -2380,6 +2387,32 @@ namespace OpenBve
 			}
 
 			return result;
+		}
+
+		// The coupler and bogie objects currently in use on one car.
+		private static void AddRunningGear(List<ObjectState> result, CarBase car)
+		{
+			AddCurrentSection(result, car.Coupler?.CarSections, car.Coupler?.CurrentCarSection ?? -1);
+			AddCurrentSection(result, car.FrontBogie?.CarSections, car.FrontBogie?.CurrentCarSection ?? -1);
+			AddCurrentSection(result, car.RearBogie?.CarSections, car.RearBogie?.CurrentCarSection ?? -1);
+		}
+
+		private static void AddCurrentSection(List<ObjectState> result, CarSection[] sections, int current)
+		{
+			if (sections == null || current < 0 || current >= sections.Length ||
+				sections[current]?.Groups == null || sections[current].Groups.Length == 0)
+			{
+				return;
+			}
+
+			foreach (var element in sections[current].Groups[0].Elements)
+			{
+				var state = element?.internalObject;
+				if (state?.Prototype?.Mesh != null)
+				{
+					result.Add(state);
+				}
+			}
 		}
 
 		// Every section and group of the player's train and bogies, shown or not.
