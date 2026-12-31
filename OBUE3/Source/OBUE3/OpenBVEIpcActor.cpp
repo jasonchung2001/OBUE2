@@ -1095,7 +1095,7 @@ void AOpenBVEIpcActor::Tick(float DeltaTime)
         bNewTFO = true;
         ++SnapshotHandoffs;
     }
-    if (bNewDynamic || bNewTFO) PublishMergedDynamicAndTFOSnapshot();
+    if (bNewDynamic || bNewTFO) PublishMergedDynamicAndTFOSnapshot(bNewDynamic, bNewTFO);
 
     TSharedPtr<FString, ESPMode::ThreadSafe> CabSnapshotResponse;
     while (Worker->DequeueCabObjectSnapshot(CabSnapshotResponse))
@@ -1212,7 +1212,7 @@ void AOpenBVEIpcActor::RequestTexture(
 }
 
 
-void AOpenBVEIpcActor::PublishMergedDynamicAndTFOSnapshot()
+void AOpenBVEIpcActor::PublishMergedDynamicAndTFOSnapshot(bool bNewDynamic, bool bNewTFO)
 {
     if (!LatestDynamicObjectSnapshotJson.IsValid() && !LatestTFOObjectSnapshotJson.IsValid()) return;
     TSharedPtr<FJsonObject> DynamicRoot;
@@ -1225,6 +1225,36 @@ void AOpenBVEIpcActor::PublishMergedDynamicAndTFOSnapshot()
     };
     if (LatestDynamicObjectSnapshotJson.IsValid() && !ParseRoot(LatestDynamicObjectSnapshotJson, DynamicRoot)) return;
     if (LatestTFOObjectSnapshotJson.IsValid() && !ParseRoot(LatestTFOObjectSnapshotJson, TFORoot)) return;
+    if (DynamicRoot.IsValid() && TFORoot.IsValid())
+    {
+        FString DynamicSession, TFOSession;
+        DynamicRoot->TryGetStringField(TEXT("sessionId"), DynamicSession);
+        TFORoot->TryGetStringField(TEXT("sessionId"), TFOSession);
+        if (!DynamicSession.IsEmpty() && !TFOSession.IsEmpty() && DynamicSession != TFOSession)
+        {
+            if (bNewDynamic && bNewTFO)
+            {
+                LatestDynamicObjectSnapshotJson.Reset();
+                LatestTFOObjectSnapshotJson.Reset();
+                if (Worker)
+                {
+                    Worker->bDynamicPending.store(false, std::memory_order_release);
+                    Worker->bTFOPending.store(false, std::memory_order_release);
+                }
+                return;
+            }
+            if (bNewDynamic)
+            {
+                LatestTFOObjectSnapshotJson.Reset();
+                TFORoot.Reset();
+            }
+            else if (bNewTFO)
+            {
+                LatestDynamicObjectSnapshotJson.Reset();
+                DynamicRoot.Reset();
+            }
+        }
+    }
     if (!DynamicRoot.IsValid())
     {
         DynamicRoot = TFORoot;
