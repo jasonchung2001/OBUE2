@@ -1192,7 +1192,8 @@ namespace OpenBve
 								request != null &&
 								(request.Type == "getStaticObjectSnapshot" ||
 								 request.Type == "getTrainObjectSnapshot" ||
-								 request.Type == "getDynamicObjectSnapshot");
+								 request.Type == "getDynamicObjectSnapshot" ||
+								 request.Type == "getCabObjectSnapshot");
 
 							System.Diagnostics.Stopwatch handleTimer =
 								System.Diagnostics.Stopwatch.StartNew();
