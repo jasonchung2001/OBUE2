@@ -2127,6 +2127,38 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         Snapshot = Root;
     }
 
+    // Apply time-sensitive environment state immediately after JSON parsing,
+    // before geometry or texture readiness can hold this snapshot for many frames.
+    if (!bTrainSnapshot && !bDynamicSnapshot &&
+        LastEnvironmentAppliedSceneryRevision != CurrentRevision)
+    {
+        TSharedPtr<FJsonObject> Environment = GetObjectField(Root, TEXT("environment"));
+        if (!Environment.IsValid())
+        {
+            Environment = GetObjectField(Snapshot, TEXT("environment"));
+        }
+        if (Environment.IsValid())
+        {
+            ApplyEnvironment(Environment);
+            LastEnvironmentAppliedSceneryRevision = CurrentRevision;
+        }
+    }
+
+    if (bTrainSnapshot &&
+        LastRouteBrightnessAppliedTrainRevision != CurrentRevision)
+    {
+        double EarlyBrightness = 1.0;
+        const bool bHasBrightness =
+            Snapshot->TryGetNumberField(TEXT("routeBrightness"), EarlyBrightness) ||
+            Root->TryGetNumberField(TEXT("routeBrightness"), EarlyBrightness);
+        if (bHasBrightness)
+        {
+            RouteBrightness = FMath::Clamp(
+                static_cast<float>(EarlyBrightness), 0.0f, 1.0f);
+            LastRouteBrightnessAppliedTrainRevision = CurrentRevision;
+        }
+    }
+
     const TArray<TSharedPtr<FJsonValue>>* MeshArray =
         GetArrayField(Snapshot, TEXT("meshDefinitions"));
     if (!MeshArray)
@@ -2219,11 +2251,22 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
         if (MissingCachedTextureCount > 0)
         {
-            UE_LOG(
-                LogTemp,
-                Display,
-                TEXT("[OpenBVE Textures] Waiting for %d cached current-snapshot textures."),
-                MissingCachedTextureCount);
+            const double WaitNow = FPlatformTime::Seconds();
+            if (WaitNow - LastSnapshotWaitDiagnosticSeconds >= 5.0)
+            {
+                UE_LOG(
+                    LogTemp,
+                    Warning,
+                    TEXT("[OpenBVE Snapshot Wait] Type=%s | Revision=%d | Instances=%d | RequiredTextures=%d | MissingTextures=%d | CachedMeshes=%d | JSONChars=%d"),
+                    bTrainSnapshot ? TEXT("TRAIN") : (bDynamicSnapshot ? TEXT("DYNAMIC") : TEXT("SCENERY")),
+                    CurrentRevision,
+                    InstanceArray->Num(),
+                    PreparedRequiredTextureIds.Num(),
+                    MissingCachedTextureCount,
+                    CachedMeshDefinitions.Num(),
+                    CachedSnapshotJsonLength);
+                LastSnapshotWaitDiagnosticSeconds = WaitNow;
+            }
             return;
         }
 
@@ -4325,18 +4368,6 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                 Component->SetRelativeTransform(Relative);
             }
         }
-    }
-
-    double Brightness = 1.0;
-    if (bTrainSnapshot && Snapshot->TryGetNumberField(TEXT("routeBrightness"), Brightness))
-    {
-        RouteBrightness = FMath::Clamp(static_cast<float>(Brightness), 0.0f, 1.0f);
-    }
-
-    const TSharedPtr<FJsonObject>* Environment = nullptr;
-    if (Snapshot->TryGetObjectField(TEXT("environment"), Environment))
-    {
-        ApplyEnvironment(*Environment);
     }
 
     // Unchanged parts are left out of instances; they are still alive if listed here.
