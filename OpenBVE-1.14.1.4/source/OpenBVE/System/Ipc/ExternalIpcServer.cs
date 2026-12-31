@@ -1627,6 +1627,8 @@ namespace OpenBve
 			}
 			if (request.Type == "getTexture")
 			{
+				Console.WriteLine("[OpenBVE Texture Timeline] REQUEST UTC=" + DateTime.UtcNow.ToString("O") + " ID=" + (request.TextureId ?? "<null>") + " IncludePixels=" + request.IncludePixels);
+			{
 				TextureExportData texture = GetExportedTexture(request.TextureId);
 
 				if (texture == null)
@@ -1682,6 +1684,7 @@ namespace OpenBve
 					FrameInterval = texture.FrameInterval
 				};
 				// The response holds its own reference; the cache need not.
+				Console.WriteLine("[OpenBVE Texture Timeline] RESPONSE UTC=" + DateTime.UtcNow.ToString("O") + " ID=" + texture.TextureId + " Size=" + texture.Width + "x" + texture.Height + " HasPixels=" + (!string.IsNullOrEmpty(textureResponse.Pixels)) + " Path=" + (texture.TexturePath ?? "<none>"));
 				if (!string.IsNullOrEmpty(texture.TexturePath))
 				{
 					texture.PixelsBase64 = null;
@@ -2125,6 +2128,7 @@ namespace OpenBve
 						};
 
 						ExportedTextures.Add(textureId, data);
+						Console.WriteLine("[OpenBVE Texture Timeline] REGISTER UTC=" + DateTime.UtcNow.ToString("O") + " ID=" + textureId + " Size=" + width + "x" + height + " Frame=" + frame + "/" + Math.Max(1, texture.TotalFrames) + " Path=" + (texturePath ?? "<none>") + " Mode=DirectFile");
 
 						Dictionary<int, string> frameIds;
 
@@ -2357,6 +2361,7 @@ namespace OpenBve
 					};
 
 					ExportedTextures.Add(textureId, data);
+					Console.WriteLine("[OpenBVE Texture Timeline] REGISTER UTC=" + DateTime.UtcNow.ToString("O") + " ID=" + textureId + " Size=" + width + "x" + height + " Frame=" + frame + "/" + Math.Max(1, texture.TotalFrames) + " Path=<pixels> Mode=PixelExport");
 					TextureHashToId.Add(hash, textureId);
 
 					Dictionary<int, string> registeredFrameIds;
