@@ -4061,6 +4061,14 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                     StaticMaterial.MaterialSlotName = SlotName;
                     StaticMaterial.ImportedMaterialSlotName = SlotName;
 
+                    // Runtime-built meshes do not get the UV density metadata
+                    // that the editor normally calculates for imported meshes.
+                    // Mark channel 0 initialized (OpenBVE geometry always exports
+                    // its texture coordinates in UV0) so the renderer and texture
+                    // streaming system do not treat this slot as uninitialized.
+                    StaticMaterial.UVChannelData.bInitialized = true;
+                    StaticMaterial.UVChannelData.LocalUVDensities[0] = 1.0f;
+
                     UE_LOG(
                         LogTemp,
                         Display,
