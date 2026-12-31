@@ -434,6 +434,16 @@ namespace OpenBVEMigration.Communication
         }
 
 
+        public StaticObjectSnapshot GetTFOObjectSnapshot()
+        {
+            IpcResponse response = SendRequest(new IpcRequest { Type = "getTFOObjectSnapshot" });
+            if (response.Status != "ok")
+                throw new InvalidOperationException(response.Message ?? "TFO object snapshot unavailable.");
+            if (response.DynamicObjects == null || response.DynamicObjects.Status != "ok")
+                throw new InvalidOperationException("OpenBVE returned an empty or invalid TFO object snapshot.");
+            return response.DynamicObjects;
+        }
+
         public StaticObjectSnapshot GetDynamicObjectSnapshot()
         {
             IpcResponse response = SendRequest(new IpcRequest
