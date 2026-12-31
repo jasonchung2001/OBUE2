@@ -2695,6 +2695,15 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
     }
 
     const double TextureDiscoveryMs =
+    UE_LOG(LogTemp, Display, TEXT("[OpenBVE Texture Timeline] SNAPSHOT UTC=%.6f Kind=%s Revision=%d Meshes=%d RequiredTextures=%d"), FPlatformTime::Seconds(), bDynamicSnapshot ? TEXT("DYNAMIC") : (bTrainSnapshot ? TEXT("TRAIN") : (bCabSnapshot ? TEXT("CAB") : TEXT("STATIC"))), CurrentRevision, SnapshotMeshIds.Num(), RequiredTextureIds.Num());
+    int32 TextureTimelineLogged = 0;
+    for (const FString& TextureId : RequiredTextureIds)
+    {
+        if (TextureTimelineLogged++ >= 24) break;
+        const TObjectPtr<UTexture2D>* Existing = CreatedTextures.Find(TextureId);
+        UE_LOG(LogTemp, Display, TEXT("[OpenBVE Texture Timeline] SNAPSHOT_TEXTURE Kind=%s Revision=%d ID=%s Created=%d Decoded=%d PendingDecode=%d Failed=%d"), bDynamicSnapshot ? TEXT("DYNAMIC") : (bTrainSnapshot ? TEXT("TRAIN") : (bCabSnapshot ? TEXT("CAB") : TEXT("STATIC"))), CurrentRevision, *TextureId, Existing && IsValid(Existing->Get()) ? 1 : 0, DecodedTextures.Contains(TextureId) ? 1 : 0, PendingTextureDecodeIds.Contains(TextureId) ? 1 : 0, FailedTextureIds.Contains(TextureId) ? 1 : 0);
+    }
+
         (FPlatformTime::Seconds() - TextureDiscoveryStartSeconds) * 1000.0;
 
     if (IsValid(IpcActor))
@@ -5247,6 +5256,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         ++Attempts;
         TextureRequestLastSentSeconds.Add(TextureId, NowSeconds);
         IpcActor->RequestTexture(TextureId, bRequestPixels);
+        UE_LOG(LogTemp, Display, TEXT("[OpenBVE Texture Timeline] UE_REQUEST UTC=%.6f ID=%s Attempt=%d IncludePixels=%d"), FPlatformTime::Seconds(), *TextureId, Attempts, bRequestPixels ? 1 : 0);
 
         UE_LOG(
             LogTemp,
@@ -5376,6 +5386,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             LogTemp,
             Display,
             TEXT("[OpenBVE Texture Path] %s | %s"),
+            UE_LOG(LogTemp, Display, TEXT("[OpenBVE Texture Timeline] UE_RESPONSE UTC=%.6f ID=%s Size=%.0fx%.0f HasPixels=%d Path=%s"), FPlatformTime::Seconds(), *TextureId, WidthNumber, HeightNumber, PixelsBase64.IsEmpty() ? 0 : 1, TexturePath.IsEmpty() ? TEXT("<none>") : *TexturePath);
             *TextureId,
             TexturePath.IsEmpty() ? TEXT("<no direct path>") : *TexturePath
         );
