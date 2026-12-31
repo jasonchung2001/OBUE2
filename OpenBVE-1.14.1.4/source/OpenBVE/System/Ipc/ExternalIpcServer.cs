@@ -1132,6 +1132,8 @@ namespace OpenBve
 
 					// A new host connection has no cached meshes yet.
 					SentMeshIds.Clear();
+
+					SentStaticMeshDefinitionTicks.Clear();
 					SentTrainMeshIds.Clear();
 					SentStaticCab.Clear();
 					SentDynamic.Clear();
@@ -2909,6 +2911,8 @@ IsInterior =
 			TrainInstanceIds.Clear();
 			NextTrainInstanceId = 0;
 			SentMeshIds.Clear();
+
+			SentStaticMeshDefinitionTicks.Clear();
 					SentTrainMeshIds.Clear();
 					SentStaticCab.Clear();
 					SentDynamic.Clear();
