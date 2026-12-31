@@ -118,6 +118,66 @@ namespace
         return true;
     }
 
+    // OpenBVE car direction/up vectors are not guaranteed to be perfectly
+    // orthogonal (and some snapshots can contain a zero/degenerate up vector).
+    // FRotationMatrix::MakeFromXZ can then produce a non-unit basis, which
+    // triggers FQuat's orthonormal-matrix ensure. Build a valid frame first.
+    static FQuat MakeSafeOpenBVERotation(
+        const FVector& ForwardInput,
+        const FVector& UpInput)
+    {
+        static bool bLoggedInvalidFrame = false;
+
+        FVector X = ForwardInput.GetSafeNormal();
+        bool bInvalidInput = X.IsNearlyZero();
+        if (bInvalidInput)
+        {
+            X = FVector::ForwardVector;
+        }
+
+        FVector Z = UpInput - X * FVector::DotProduct(UpInput, X);
+        Z = Z.GetSafeNormal();
+        if (Z.IsNearlyZero())
+        {
+            bInvalidInput = true;
+            const FVector FallbackAxis =
+                FMath::Abs(X.Z) < 0.9
+                    ? FVector::UpVector
+                    : FVector::RightVector;
+            Z = (FallbackAxis -
+                X * FVector::DotProduct(FallbackAxis, X)).GetSafeNormal();
+        }
+
+        FVector Y = FVector::CrossProduct(Z, X).GetSafeNormal();
+        if (Y.IsNearlyZero())
+        {
+            // Defensive final fallback; X and the selected fallback axis
+            // should make this unreachable, but never pass a degenerate
+            // matrix into FQuat.
+            bInvalidInput = true;
+            X = FVector::ForwardVector;
+            Y = FVector::RightVector;
+            Z = FVector::UpVector;
+        }
+        else
+        {
+            Z = FVector::CrossProduct(X, Y).GetSafeNormal();
+        }
+
+        if (bInvalidInput && !bLoggedInvalidFrame)
+        {
+            bLoggedInvalidFrame = true;
+            UE_LOG(
+                LogTemp,
+                Warning,
+                TEXT("[OpenBVE Transform] Degenerate car orientation vectors; using an orthonormal fallback. Forward=%s Up=%s"),
+                *ForwardInput.ToString(),
+                *UpInput.ToString());
+        }
+
+        return FRotationMatrix::MakeFromXZ(X, Z).ToQuat();
+    }
+
     static bool ReadNumberArray(
         const TSharedPtr<FJsonObject>& Object,
         const FString& Field,
@@ -827,8 +887,8 @@ FTransform AOpenBVEObjectImporter::OtherCarTransform(
         return FVector(Data[Index]->AsNumber(), Data[Index + 1]->AsNumber(), Data[Index + 2]->AsNumber());
     };
     return FTransform(
-        FRotationMatrix::MakeFromXZ(
-            ConvertOpenBVENormal(Read(First + 4)), ConvertOpenBVENormal(Read(First + 7))).ToQuat(),
+        MakeSafeOpenBVERotation(
+            ConvertOpenBVENormal(Read(First + 4)), ConvertOpenBVENormal(Read(First + 7))),
         ConvertOpenBVEPosition(Read(First + 1)));
 }
 
@@ -1083,7 +1143,7 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
                 !Forward.IsNearlyZero() && !Up.IsNearlyZero())
             {
                 const FTransform CarTransform(
-                    FRotationMatrix::MakeFromXZ(Forward, Up).ToQuat(),
+                    MakeSafeOpenBVERotation(Forward, Up),
                     ConvertOpenBVEPosition(
                         FVector(Car.WorldX, Car.WorldY, Car.WorldZ)));
 
@@ -4595,9 +4655,9 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             return FVector((*CameraRef)[First]->AsNumber(), (*CameraRef)[First + 1]->AsNumber(), (*CameraRef)[First + 2]->AsNumber());
         };
         const FTransform CameraAtSnapshot(
-            FRotationMatrix::MakeFromXZ(
+            MakeSafeOpenBVERotation(
                 ConvertOpenBVENormal(ReadVector(3)),
-                ConvertOpenBVENormal(ReadVector(6))).ToQuat(),
+                ConvertOpenBVENormal(ReadVector(6))),
             ConvertOpenBVEPosition(ReadVector(0)));
 
         USceneComponent* CameraRoot = InteriorCameraActor->GetRootComponent();
@@ -4626,9 +4686,9 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             return FVector((*Ref)[First]->AsNumber(), (*Ref)[First + 1]->AsNumber(), (*Ref)[First + 2]->AsNumber());
         };
         const FTransform TrainAtSnapshot(
-            FRotationMatrix::MakeFromXZ(
+            MakeSafeOpenBVERotation(
                 ConvertOpenBVENormal(ReadVector(3)),
-                ConvertOpenBVENormal(ReadVector(6))).ToQuat(),
+                ConvertOpenBVENormal(ReadVector(6))),
             ConvertOpenBVEPosition(ReadVector(0)));
 
         // Attach exterior parts too, so they move with the train on every state
@@ -4648,9 +4708,9 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             {
                 const int32 Index = static_cast<int32>((*CarData)[First]->AsNumber());
                 const FTransform AtSnapshot(
-                    FRotationMatrix::MakeFromXZ(
+                    MakeSafeOpenBVERotation(
                         ConvertOpenBVENormal(Read(First + 4)),
-                        ConvertOpenBVENormal(Read(First + 7))).ToQuat(),
+                        ConvertOpenBVENormal(Read(First + 7))),
                     ConvertOpenBVEPosition(Read(First + 1)));
                 CarsAtSnapshot.Add(Index, AtSnapshot);
 
