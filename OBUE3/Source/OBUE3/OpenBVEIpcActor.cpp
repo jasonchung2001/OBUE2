@@ -171,7 +171,7 @@ public:
 
         FOpenBVEChannelWorker DynamicWorker(bStopRequested,
             L"\\\\.\\pipe\\OpenBVE.Unreal.Dynamic", "{\"type\":\"getDynamicObjectSnapshot\"}\n",
-            TEXT("getDynamicObjectSnapshot"), 1.0 / 30.0,
+            TEXT("getDynamicObjectSnapshot"), 1.0 / 60.0,
             [this]() { return bInitialSnapshotLoadingComplete.load(std::memory_order_acquire) && !bDynamicPending; },
             [this](FString&& Response)
             {
