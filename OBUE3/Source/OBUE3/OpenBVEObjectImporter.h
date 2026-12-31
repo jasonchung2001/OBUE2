@@ -96,6 +96,9 @@ private:
     int32 LastProcessedSnapshotRevision = INDEX_NONE;
     int32 LastProcessedTrainSnapshotRevision = INDEX_NONE;
     int32 LastProcessedDynamicSnapshotRevision = INDEX_NONE;
+
+    // Revision guards and rate limiter used by the early environment/brightness
+    // application and snapshot texture-wait diagnostics in OpenBVEObjectImporter.cpp.
     int32 LastEnvironmentAppliedSceneryRevision = INDEX_NONE;
     int32 LastRouteBrightnessAppliedTrainRevision = INDEX_NONE;
     double LastSnapshotWaitDiagnosticSeconds = 0.0;
