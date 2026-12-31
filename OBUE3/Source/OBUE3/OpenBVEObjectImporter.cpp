@@ -4063,14 +4063,14 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
             double CarIndexNumber = -1.0;
             Instance->TryGetNumberField(TEXT("carIndex"), CarIndexNumber);
-            if (CarIndexNumber < 0.0)
-            {
-                UE_LOG(LogTemp, Warning, TEXT("[OpenBVE Dynamic Instancing] Instance %d has no valid carIndex; skipping."), InstanceId);
-                continue;
-            }
+            // Dynamic scenery (road vehicles, etc.) is not necessarily attached
+            // to another train car. Use INDEX_NONE for world-attached instances;
+            // TFOs retain their per-car grouping.
             FDynamicInstanceGroupKey GroupKey;
             GroupKey.MeshId = CurrentMeshId;
-            GroupKey.CarIndex = static_cast<int32>(CarIndexNumber);
+            GroupKey.CarIndex = CarIndexNumber >= 0.0
+                ? static_cast<int32>(CarIndexNumber)
+                : INDEX_NONE;
             UInstancedStaticMeshComponent* GroupComponent = DynamicInstanceGroups.FindRef(GroupKey).Get();
             if (!IsValid(GroupComponent))
             {
@@ -4433,24 +4433,50 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                 double CarKey = -1.0;
                 (*Item)->TryGetNumberField(TEXT("carIndex"), CarKey);
                 const int32 CarIndex = static_cast<int32>(CarKey);
-                const FTransform* CarAtSnapshot = CarKey >= 0.0 ? OtherCarsAtSnapshot.Find(CarIndex) : nullptr;
-                if (!CarAtSnapshot) continue;
-                USceneComponent* Anchor = OtherCarAnchors.FindRef(CarIndex).Get();
-                if (!IsValid(Anchor))
+                const FTransform* CarAtSnapshot =
+                    CarKey >= 0.0 ? OtherCarsAtSnapshot.Find(CarIndex) : nullptr;
+
+                if (CarAtSnapshot)
                 {
-                    Anchor = NewObject<USceneComponent>(this);
-                    Anchor->SetMobility(EComponentMobility::Movable);
-                    Anchor->RegisterComponent();
-                    Anchor->SetWorldTransform(*CarAtSnapshot);
-                    OtherCarAnchors.Add(CarIndex, Anchor);
+                    // Train-following objects stay car-relative so the anchor's
+                    // interpolated motion carries the entire instanced group.
+                    USceneComponent* Anchor = OtherCarAnchors.FindRef(CarIndex).Get();
+                    if (!IsValid(Anchor))
+                    {
+                        Anchor = NewObject<USceneComponent>(this);
+                        Anchor->SetMobility(EComponentMobility::Movable);
+                        Anchor->RegisterComponent();
+                        Anchor->SetWorldTransform(*CarAtSnapshot);
+                        OtherCarAnchors.Add(CarIndex, Anchor);
+                    }
+                    if (GroupComponent->GetAttachParent() != Anchor)
+                    {
+                        GroupComponent->AttachToComponent(Anchor, FAttachmentTransformRules::KeepWorldTransform);
+                        GroupComponent->SetRelativeTransform(FTransform::Identity);
+                    }
+
+                    const FTransform Relative =
+                        FTransform(DynamicWorld).GetRelativeTransform(*CarAtSnapshot);
+                    GroupComponent->UpdateInstanceTransform(
+                        Location->InstanceIndex, Relative, false, true, true);
                 }
-                if (GroupComponent->GetAttachParent() != Anchor)
+                else
                 {
-                    GroupComponent->AttachToComponent(Anchor, FAttachmentTransformRules::KeepRelativeTransform);
-                    GroupComponent->SetRelativeTransform(FTransform::Identity);
+                    // Ordinary animated scenery has no car anchor. Keep its
+                    // component under the importer root and apply its world
+                    // transform relative to that component.
+                    if (GroupComponent->GetAttachParent() != RootComponent)
+                    {
+                        GroupComponent->AttachToComponent(
+                            RootComponent, FAttachmentTransformRules::KeepWorldTransform);
+                    }
+
+                    const FTransform Relative =
+                        FTransform(DynamicWorld).GetRelativeTransform(
+                            GroupComponent->GetComponentTransform());
+                    GroupComponent->UpdateInstanceTransform(
+                        Location->InstanceIndex, Relative, false, true, true);
                 }
-                const FTransform Relative = FTransform(DynamicWorld).GetRelativeTransform(*CarAtSnapshot);
-                GroupComponent->UpdateInstanceTransform(Location->InstanceIndex, Relative, false, true, true);
                 continue;
             }
 
