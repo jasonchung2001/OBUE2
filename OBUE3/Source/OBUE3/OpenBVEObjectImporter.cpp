@@ -1760,6 +1760,17 @@ void AOpenBVEObjectImporter::ClearImportedObjects()
     // in a map but not retained in the corresponding array.
     TSet<UProceduralMeshComponent*> ComponentsToDestroy;
 
+    for (const TPair<FDynamicInstanceGroupKey, TObjectPtr<UInstancedStaticMeshComponent>>& Pair : DynamicInstanceGroups)
+    {
+        if (IsValid(Pair.Value.Get()))
+        {
+            Pair.Value->DestroyComponent();
+        }
+    }
+    DynamicInstanceGroups.Reset();
+    DynamicInstanceLocations.Reset();
+    DynamicStaticMeshesById.Reset();
+
     for (const TObjectPtr<UProceduralMeshComponent>& Component : ImportedComponents)
     {
         if (IsValid(Component.Get()))
@@ -1834,6 +1845,9 @@ void AOpenBVEObjectImporter::ClearImportedObjects()
     ImportedTrainComponents.Reset();
     ImportedDynamicComponents.Reset();
     ImportedDynamicComponentsByInstanceId.Reset();
+    DynamicInstanceLocations.Reset();
+    DynamicInstanceGroups.Reset();
+    DynamicStaticMeshesById.Reset();
     DynamicInstanceMeshIds.Reset();
     TrainInstanceMeshIds.Reset();
     ImportedTrainInteriorComponents.Reset();
