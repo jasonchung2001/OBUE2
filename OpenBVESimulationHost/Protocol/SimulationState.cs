@@ -52,6 +52,29 @@ namespace OpenBVESimulationHost.Protocol
         public bool IsInterior { get; set; }
     }
     [DataContract]
+    public sealed class HeadlightState
+    {
+        [DataMember(Order = 1)] public int Id { get; set; }
+        [DataMember(Order = 2)] public int CarIndex { get; set; }
+
+        [DataMember(Order = 3)] public double X { get; set; }
+        [DataMember(Order = 4)] public double Y { get; set; }
+        [DataMember(Order = 5)] public double Z { get; set; }
+
+        [DataMember(Order = 6)] public double Pitch { get; set; }
+        [DataMember(Order = 7)] public double PlanarRotation { get; set; }
+
+        [DataMember(Order = 8)] public int Red { get; set; }
+        [DataMember(Order = 9)] public int Green { get; set; }
+        [DataMember(Order = 10)] public int Blue { get; set; }
+
+        [DataMember(Order = 11)] public double Brightness { get; set; }
+        [DataMember(Order = 12)] public double ConeAngle { get; set; }
+        [DataMember(Order = 13)] public double AttenuationRadius { get; set; }
+
+        [DataMember(Order = 14)] public double Value { get; set; }
+    }
+    [DataContract]
     public sealed class SimulationState
     {
         [DataMember(Order = 1)] public long Sequence { get; set; }
@@ -105,5 +128,7 @@ namespace OpenBVESimulationHost.Protocol
         public double Height { get; set; }
         [DataMember(Order = 23)]
         public CameraState Camera { get; set; }
+        [DataMember(Order = 24)]
+        public List<HeadlightState> Headlights { get; set; }
     }
 }

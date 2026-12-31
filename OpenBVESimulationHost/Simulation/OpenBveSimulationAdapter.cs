@@ -152,6 +152,15 @@ namespace OpenBVESimulationHost.Simulation
             }
         }
 
+        public StaticObjectSnapshot ReadTFOObjectSnapshot()
+        {
+            lock (sync)
+            {
+                EnsureConnected();
+                return client.GetTFOObjectSnapshot();
+            }
+        }
+
         public StaticObjectSnapshot ReadDynamicObjectSnapshot()
         {
             Console.WriteLine("[DYNAMIC SNAPSHOT DEBUG] Method called.");
@@ -256,6 +265,37 @@ namespace OpenBVESimulationHost.Simulation
                     }
                 }
 
+                var headlightStates = new List<HeadlightState>();
+
+                if (response.Headlights != null)
+                {
+                    foreach (var headlight in response.Headlights)
+                    {
+                        headlightStates.Add(new HeadlightState
+                        {
+                            Id = headlight.Id,
+                            CarIndex = headlight.CarIndex,
+
+                            X = headlight.X,
+                            Y = headlight.Y,
+                            Z = headlight.Z,
+
+                            Pitch = headlight.Pitch,
+                            PlanarRotation = headlight.PlanarRotation,
+
+                            Red = headlight.Red,
+                            Green = headlight.Green,
+                            Blue = headlight.Blue,
+
+                            Brightness = headlight.Brightness,
+                            ConeAngle = headlight.ConeAngle,
+                            AttenuationRadius = headlight.AttenuationRadius,
+
+                            Value = headlight.Value
+                        });
+                    }
+                }
+
                 return new SimulationState
                 {
                     Camera = Camera,
@@ -285,6 +325,7 @@ namespace OpenBVESimulationHost.Simulation
                     UpZ = response.UpZ,
 
                     Cars = carStates,
+                    Headlights = headlightStates,
                 };
             }
         }

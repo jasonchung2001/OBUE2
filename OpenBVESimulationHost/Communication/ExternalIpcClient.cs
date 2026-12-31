@@ -143,8 +143,56 @@ namespace OpenBVEMigration.Communication
 
         [DataMember(Name = "dynamicObjects")]
         public StaticObjectSnapshot DynamicObjects { get; set; }
+
+        [DataMember(Name = "headlights")]
+        public List<HeadlightState> Headlights { get; set; }
     }
 
+    [DataContract]
+    public sealed class IpcHeadlightState
+    {
+        [DataMember(Name = "id")]
+        public int Id { get; set; }
+
+        [DataMember(Name = "carIndex")]
+        public int CarIndex { get; set; }
+
+        [DataMember(Name = "x")]
+        public double X { get; set; }
+
+        [DataMember(Name = "y")]
+        public double Y { get; set; }
+
+        [DataMember(Name = "z")]
+        public double Z { get; set; }
+
+        [DataMember(Name = "pitch")]
+        public double Pitch { get; set; }
+
+        [DataMember(Name = "planarRotation")]
+        public double PlanarRotation { get; set; }
+
+        [DataMember(Name = "red")]
+        public int Red { get; set; }
+
+        [DataMember(Name = "green")]
+        public int Green { get; set; }
+
+        [DataMember(Name = "blue")]
+        public int Blue { get; set; }
+
+        [DataMember(Name = "brightness")]
+        public double Brightness { get; set; }
+
+        [DataMember(Name = "coneAngle")]
+        public double ConeAngle { get; set; }
+
+        [DataMember(Name = "attenuationRadius")]
+        public double AttenuationRadius { get; set; }
+
+        [DataMember(Name = "value")]
+        public double Value { get; set; }
+    }
     [DataContract]
     public sealed class IpcCameraState
     {
@@ -433,6 +481,16 @@ namespace OpenBVEMigration.Communication
             return response.TrainObjects;
         }
 
+
+        public StaticObjectSnapshot GetTFOObjectSnapshot()
+        {
+            IpcResponse response = SendRequest(new IpcRequest { Type = "getTFOObjectSnapshot" });
+            if (response.Status != "ok")
+                throw new InvalidOperationException(response.Message ?? "TFO object snapshot unavailable.");
+            if (response.DynamicObjects == null || response.DynamicObjects.Status != "ok")
+                throw new InvalidOperationException("OpenBVE returned an empty or invalid TFO object snapshot.");
+            return response.DynamicObjects;
+        }
 
         public StaticObjectSnapshot GetDynamicObjectSnapshot()
         {

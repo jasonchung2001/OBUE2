@@ -260,6 +260,17 @@ namespace OpenBVESimulationHost.Transport
                 };
             }
 
+            if (request.Type == "getTFOObjectSnapshot")
+            {
+                StaticObjectSnapshot snapshot = simulation.ReadTFOObjectSnapshot();
+                return new UnrealResponse
+                {
+                    Type = "tfoObjectSnapshot",
+                    Status = "ok",
+                    DynamicObjects = snapshot
+                };
+            }
+
             if (request.Type == "getTexture")
             {
                 TextureData texture =

@@ -16,6 +16,7 @@ namespace OpenBVESimulationHost.Simulation
         StaticObjectSnapshot ReadStaticObjectSnapshot();
         StaticObjectSnapshot ReadTrainObjectSnapshot();
         StaticObjectSnapshot ReadDynamicObjectSnapshot();
+        StaticObjectSnapshot ReadTFOObjectSnapshot();
         TextureData ReadTexture(
     string textureId,
     bool includePixels = false);
