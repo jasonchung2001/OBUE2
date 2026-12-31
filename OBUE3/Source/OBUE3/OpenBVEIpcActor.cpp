@@ -1230,7 +1230,13 @@ void AOpenBVEIpcActor::PublishMergedDynamicAndTFOSnapshot(bool bNewDynamic, bool
         FString DynamicSession, TFOSession;
         DynamicRoot->TryGetStringField(TEXT("sessionId"), DynamicSession);
         TFORoot->TryGetStringField(TEXT("sessionId"), TFOSession);
-        if (!DynamicSession.IsEmpty() && !TFOSession.IsEmpty() && DynamicSession != TFOSession)
+        double DynamicGeneration = 0.0, TFOGeneration = 0.0;
+        const bool bHasDynamicGeneration = DynamicRoot->TryGetNumberField(TEXT("sessionGeneration"), DynamicGeneration);
+        const bool bHasTFOGeneration = TFORoot->TryGetNumberField(TEXT("sessionGeneration"), TFOGeneration);
+        const bool bDifferentSession =
+            (!DynamicSession.IsEmpty() && !TFOSession.IsEmpty() && DynamicSession != TFOSession) ||
+            (bHasDynamicGeneration && bHasTFOGeneration && DynamicGeneration != TFOGeneration);
+        if (bDifferentSession)
         {
             if (bNewDynamic && bNewTFO)
             {
