@@ -989,6 +989,46 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
     const double ImporterTickStartSeconds = FPlatformTime::Seconds();
     Super::Tick(DeltaTime);
 
+    // Wait until the render thread has processed each UpdateResource command
+    // before binding the texture or allowing snapshots to use it.
+    for (auto FenceIt = TextureResourceFences.CreateIterator(); FenceIt; ++FenceIt)
+    {
+        const FString TextureId = FenceIt.Key();
+        const TSharedPtr<FRenderCommandFence>& Fence = FenceIt.Value();
+        if (!Fence.IsValid() || !Fence->IsFenceComplete())
+        {
+            continue;
+        }
+
+        TObjectPtr<UTexture2D>* Texture = CreatedTextures.Find(TextureId);
+        if (Texture && IsValid(Texture->Get()))
+        {
+            UTexture2D* ReadyTexture = Texture->Get();
+            ApplyTextureToPendingMaterials(TextureId, ReadyTexture);
+            ApplyNightTextureToPendingMaterials(TextureId, ReadyTexture);
+
+            if (PendingBackgroundTextureId == TextureId && IsValid(BackgroundMaterial))
+            {
+                BackgroundMaterial->SetTextureParameterValue(TextureParameterName, ReadyTexture);
+                AppendBackgroundDiagnostic(FString::Printf(
+                    TEXT("GPU resource ready and background texture bound: '%s' (%dx%d)."),
+                    *TextureId, ReadyTexture->GetSizeX(), ReadyTexture->GetSizeY()));
+                PendingBackgroundTextureId.Reset();
+            }
+
+            UE_LOG(LogTemp, Display,
+                TEXT("[OpenBVE Texture Timeline] RESOURCE_READY ID=%s Size=%dx%d"),
+                *TextureId, ReadyTexture->GetSizeX(), ReadyTexture->GetSizeY());
+        }
+        else
+        {
+            UE_LOG(LogTemp, Warning,
+                TEXT("[OpenBVE Texture Timeline] RESOURCE_FENCE_COMPLETED_WITHOUT_TEXTURE ID=%s"),
+                *TextureId);
+        }
+        FenceIt.RemoveCurrent();
+    }
+
     UpdateOtherTrains(DeltaTime);
 
     // Retry the background texture independently of environment snapshot updates.
@@ -1515,7 +1555,7 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
         {
             const FString& TextureId = DecodedPair.Key;
             TObjectPtr<UTexture2D>* ExistingTexture = CreatedTextures.Find(TextureId);
-            if (ExistingTexture && IsValid(ExistingTexture->Get()))
+            if (ExistingTexture && IsValid(ExistingTexture->Get()) && IsTextureResourceReady(DaytimeTextureId))
             {
                 TextureCreateRetryLastAttemptSeconds.Remove(TextureId);
                 continue;
@@ -1577,7 +1617,8 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
                 const TObjectPtr<UTexture2D>* CreatedTexture =
                     CreatedTextures.Find(RequiredTextureId);
                 const bool bTextureCreated =
-                    CreatedTexture && IsValid(CreatedTexture->Get());
+                    CreatedTexture && IsValid(CreatedTexture->Get()) &&
+                    IsTextureResourceReady(RequiredTextureId);
 
                 if (!DecodedTextures.Contains(RequiredTextureId))
                 {
@@ -1804,7 +1845,8 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
         for (const FString& TextureId : InitialTrainRequiredTextureIds)
         {
             const TObjectPtr<UTexture2D>* Texture = CreatedTextures.Find(TextureId);
-            if (!Texture || !IsValid(Texture->Get()))
+            if (!Texture || !IsValid(Texture->Get()) ||
+                !IsTextureResourceReady(TextureId))
             {
                 ++MissingUnrealTextures;
                 if (FailedTextureIds.Contains(TextureId))
@@ -2444,7 +2486,8 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             const TObjectPtr<UTexture2D>* CreatedTexture =
                 CreatedTextures.Find(TextureId);
             const bool bTextureCreated =
-                CreatedTexture && IsValid(CreatedTexture->Get());
+                CreatedTexture && IsValid(CreatedTexture->Get()) &&
+                IsTextureResourceReady(TextureId);
 
             if (bTextureCreated)
             {
@@ -2701,7 +2744,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
     {
         if (TextureTimelineLogged++ >= 24) break;
         const TObjectPtr<UTexture2D>* Existing = CreatedTextures.Find(TextureId);
-        UE_LOG(LogTemp, Display, TEXT("[OpenBVE Texture Timeline] SNAPSHOT_TEXTURE Kind=%s Revision=%d ID=%s Created=%d Decoded=%d PendingDecode=%d Failed=%d"), bDynamicSnapshot ? TEXT("DYNAMIC") : (bTrainSnapshot ? TEXT("TRAIN") : (bCabSnapshot ? TEXT("CAB") : TEXT("STATIC"))), CurrentRevision, *TextureId, Existing && IsValid(Existing->Get()) ? 1 : 0, DecodedTextures.Contains(TextureId) ? 1 : 0, PendingTextureDecodeIds.Contains(TextureId) ? 1 : 0, FailedTextureIds.Contains(TextureId) ? 1 : 0);
+        UE_LOG(LogTemp, Display, TEXT("[OpenBVE Texture Timeline] SNAPSHOT_TEXTURE Kind=%s Revision=%d ID=%s Created=%d ResourceReady=%d Decoded=%d PendingDecode=%d Failed=%d"), bDynamicSnapshot ? TEXT("DYNAMIC") : (bTrainSnapshot ? TEXT("TRAIN") : (bCabSnapshot ? TEXT("CAB") : TEXT("STATIC"))), CurrentRevision, *TextureId, Existing && IsValid(Existing->Get()) ? 1 : 0, IsTextureResourceReady(TextureId) ? 1 : 0, DecodedTextures.Contains(TextureId) ? 1 : 0, PendingTextureDecodeIds.Contains(TextureId) ? 1 : 0, FailedTextureIds.Contains(TextureId) ? 1 : 0);
     }
 
         (FPlatformTime::Seconds() - TextureDiscoveryStartSeconds) * 1000.0;
@@ -3956,7 +3999,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                             TObjectPtr<UTexture2D>* ExistingTexture =
                                 CreatedTextures.Find(DaytimeTextureId);
 
-                            if (ExistingTexture && IsValid(ExistingTexture->Get()))
+                            if (ExistingTexture && IsValid(ExistingTexture->Get()) && IsTextureResourceReady(DaytimeTextureId))
                             {
                                 MID->SetTextureParameterValue(
                                     TextureParameterName,
@@ -3977,7 +4020,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                             TObjectPtr<UTexture2D>* DayTexture =
                                 CreatedTextures.Find(DaytimeTextureId);
 
-                            if (DayTexture && IsValid(DayTexture->Get()))
+                            if (DayTexture && IsValid(DayTexture->Get()) && IsTextureResourceReady(DaytimeTextureId))
                             {
                                 MID->SetTextureParameterValue(
                                     NightTextureParameterName,
@@ -4002,7 +4045,8 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                             CreatedTextures.Find(NighttimeTextureId);
 
                         if (ExistingNightTexture &&
-                            IsValid(ExistingNightTexture->Get()))
+                            IsValid(ExistingNightTexture->Get()) &&
+                            IsTextureResourceReady(NighttimeTextureId))
                         {
                             MID->SetTextureParameterValue(
                                 NightTextureParameterName,
@@ -4092,7 +4136,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                                 if (TObjectPtr<UTexture2D>* ExistingTexture =
                                     CreatedTextures.Find(DaytimeTextureId))
                                 {
-                                    if (IsValid(ExistingTexture->Get()))
+                                    if (IsValid(ExistingTexture->Get()) && IsTextureResourceReady(DaytimeTextureId))
                                     {
                                         ComponentMID->SetTextureParameterValue(
                                             TextureParameterName,
@@ -4112,7 +4156,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                                     TObjectPtr<UTexture2D>* DayTexture =
                                         CreatedTextures.Find(DaytimeTextureId);
 
-                                    if (DayTexture && IsValid(DayTexture->Get()))
+                                    if (DayTexture && IsValid(DayTexture->Get()) && IsTextureResourceReady(DaytimeTextureId))
                                     {
                                         ComponentMID->SetTextureParameterValue(
                                             NightTextureParameterName,
@@ -4139,7 +4183,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                                 if (TObjectPtr<UTexture2D>* ExistingNightTexture =
                                     CreatedTextures.Find(NighttimeTextureId))
                                 {
-                                    if (IsValid(ExistingNightTexture->Get()))
+                                    if (IsValid(ExistingNightTexture->Get()) && IsTextureResourceReady(NighttimeTextureId))
                                     {
                                         ComponentMID->SetTextureParameterValue(
                                             NightTextureParameterName,
@@ -5712,34 +5756,27 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         const double TexturePixelSetupMs =
             (FPlatformTime::Seconds() - TexturePixelSetupStartSeconds) * 1000.0;
 
-        // Submit the pixel data for GPU upload.
+        // Submit pixel data and fence the render command stream. The UObject
+        // can exist before its RHI resource is ready (notably during packaged startup).
         const double TextureUpdateStartSeconds = FPlatformTime::Seconds();
         NewTexture->UpdateResource();
         const double TextureUpdateSubmitMs =
             (FPlatformTime::Seconds() - TextureUpdateStartSeconds) * 1000.0;
-
+        TSharedPtr<FRenderCommandFence> TextureFence = MakeShared<FRenderCommandFence>();
+        TextureFence->BeginFence();
         CreatedTextures.Add(TextureId, NewTexture);
-        if (PendingBackgroundTextureId == TextureId)
-        {
-            AppendBackgroundDiagnostic(FString::Printf(
-                TEXT("SUCCESS: background texture '%s' created and GPU resource update submitted (%dx%d)."),
-                *TextureId, Pixels.Width, Pixels.Height));
-            PendingBackgroundTextureId.Reset();
-        }
+        TextureResourceFences.Add(TextureId, TextureFence);
 
+        UE_LOG(LogTemp, Display,
+            TEXT("[OpenBVE Texture Timeline] RESOURCE_SUBMITTED ID=%s Size=%dx%d UpdateResourceMs=%.3f"),
+            *TextureId, Pixels.Width, Pixels.Height, TextureUpdateSubmitMs);
         const TArray<UMaterialInstanceDynamic*>* DayMaterials =
             PendingTextureMaterials.Find(TextureId);
         const TArray<UMaterialInstanceDynamic*>* NightMaterials =
             PendingNightTextureMaterials.Find(TextureId);
         const int32 DayMaterialCount = DayMaterials ? DayMaterials->Num() : 0;
         const int32 NightMaterialCount = NightMaterials ? NightMaterials->Num() : 0;
-
-        const double MaterialBindingStartSeconds = FPlatformTime::Seconds();
-        ApplyTextureToPendingMaterials(TextureId, NewTexture);
-        ApplyNightTextureToPendingMaterials(TextureId, NewTexture);
-        const double MaterialBindingMs =
-            (FPlatformTime::Seconds() - MaterialBindingStartSeconds) * 1000.0;
-
+        const double MaterialBindingMs = 0.0; // Deferred until RESOURCE_READY.
 
         const double TextureCreateTotalMs =
             (FPlatformTime::Seconds() - TextureCreateStartSeconds) * 1000.0;
@@ -5763,11 +5800,6 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                 TextureCreateTotalMs);
         }
 
-        CreatedTextures.Add(TextureId, NewTexture);
-
-        ApplyTextureToPendingMaterials(TextureId, NewTexture);
-        ApplyNightTextureToPendingMaterials(TextureId, NewTexture);
-
         UE_LOG(
             LogTemp,
             Display,
@@ -5780,6 +5812,17 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         return NewTexture;
     }
     
+    bool AOpenBVEObjectImporter::IsTextureResourceReady(const FString& TextureId) const
+    {
+        const TObjectPtr<UTexture2D>* Texture = CreatedTextures.Find(TextureId);
+        if (!Texture || !IsValid(Texture->Get()))
+        {
+            return false;
+        }
+        const TSharedPtr<FRenderCommandFence>* Fence = TextureResourceFences.Find(TextureId);
+        return !Fence || !Fence->IsValid() || (*Fence)->IsFenceComplete();
+    }
+
     void AOpenBVEObjectImporter::ApplyTextureToPendingMaterials(
         const FString& TextureId,
         UTexture2D* Texture)
