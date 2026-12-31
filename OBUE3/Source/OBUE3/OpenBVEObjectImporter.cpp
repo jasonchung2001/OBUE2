@@ -1560,7 +1560,7 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
                     LogTemp,
                     Display,
                     TEXT("[OpenBVE PERF] SNAPSHOT ACTIVATE | %s | Revision: %d | JSON: %d characters | Move: %.3f ms"),
-                    bActiveSnapshotIsTrain ? TEXT("TRAIN") : TEXT("SCENERY"),
+                    bActiveSnapshotIsCab ? TEXT("CAB") : (bActiveSnapshotIsTrain ? TEXT("TRAIN") : TEXT("SCENERY")),
                     ActiveSnapshotRevision,
                     (ActiveSnapshotJson.IsValid() ? ActiveSnapshotJson->Len() : 0), 
                     (FPlatformTime::Seconds() - SnapshotActivationStartSeconds) * 1000.0);
@@ -1583,8 +1583,7 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
                     ActiveSnapshotJson.IsValid() ? TEXT("true") : TEXT("false"),
                     ActiveSnapshotJson.IsValid() ? ActiveSnapshotJson->Len() : 0);
             }
-            else if (IpcActor->TrainObjectSnapshotReceived && IpcActor->TrainObjectSnapshotRevision == LastProcessedTrainSnapshotRevision &&
-                IpcActor->CabObjectSnapshotReceived && IpcActor->CabObjectSnapshotRevision != LastProcessedCabSnapshotRevision &&
+            else if (bInitialTrainSnapshotImported && IpcActor->CabObjectSnapshotReceived && IpcActor->CabObjectSnapshotRevision != LastProcessedCabSnapshotRevision &&
                 IpcActor->CabObjectSnapshotJson.IsValid() && !IpcActor->CabObjectSnapshotJson->IsEmpty())
             {
                 bSnapshotProcessingActive = true;
@@ -1647,7 +1646,7 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
                     LogTemp,
                     Display,
                     TEXT("[OpenBVE Objects] Finished %s snapshot revision %d."),
-                    bActiveSnapshotIsTrain ? TEXT("train") : TEXT("scenery"),
+                    bActiveSnapshotIsCab ? TEXT("cab") : (bActiveSnapshotIsTrain ? TEXT("train") : TEXT("scenery")),
                     ActiveSnapshotRevision);
 
                 // The train snapshot is selected only after any earlier scenery
