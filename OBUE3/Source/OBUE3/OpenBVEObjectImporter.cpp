@@ -1310,13 +1310,14 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
     int32 TextureResponsesProcessed = 0;
     const double TextureProcessingStartSeconds = FPlatformTime::Seconds();
 
-    if (IsValid(IpcActor))
+    if (IsValid(IpcActor) && ActiveTextureDecodeJobs == 0)
     {
         FString TextureResponse;
 
-        // Bound response ingestion as well as decode dispatch. This prevents a
-        // large IPC burst from monopolizing one game-thread frame.
-        constexpr int32 MaxTextureResponsesReceivedPerFrame = 8;
+        // Decode only one texture at a time. Do not drain the IPC response queue
+        // while a decode is active: each response may contain a large Base64
+        // payload, and retaining several of them can exhaust virtual memory.
+        constexpr int32 MaxTextureResponsesReceivedPerFrame = 1;
         int32 TextureResponsesReceivedThisFrame = 0;
         while (TextureResponsesReceivedThisFrame < MaxTextureResponsesReceivedPerFrame &&
             IpcActor->DequeueTextureResponse(TextureResponse))
@@ -1325,8 +1326,7 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
             ++TextureResponsesReceivedThisFrame;
         }
 
-        // Bound background work so a burst of responses cannot flood the thread pool.
-        constexpr int32 MaxConcurrentTextureDecodeJobs = 4;
+        constexpr int32 MaxConcurrentTextureDecodeJobs = 1;
         while (ActiveTextureDecodeJobs < MaxConcurrentTextureDecodeJobs &&
             PendingTextureResponseQueue.Dequeue(TextureResponse))
         {
