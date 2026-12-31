@@ -4033,7 +4033,13 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                     continue;
                 }
                 DynamicStaticMesh->InitResources();
-                DynamicStaticMesh->SetLightingGuid();
+                DynamicStaticMesh->NeverStream = true;
+                TArray<FStaticMaterial>& StaticMaterials = DynamicStaticMesh->GetStaticMaterials();
+                for (int32 MaterialIndex = 0; MaterialIndex < ProcMesh->GetNumMaterials(); ++MaterialIndex)
+                {
+                    const FName SlotName(*FString::Printf(TEXT("Material_%d"), MaterialIndex));
+                    StaticMaterials.Add(FStaticMaterial(ProcMesh->GetMaterial(MaterialIndex), SlotName, SlotName, nullptr));
+                }
                 UStaticMesh::FBuildMeshDescriptionsParams BuildParams;
                 BuildParams.bFastBuild = true;
                 BuildParams.bAllowCpuAccess = true;
@@ -4044,13 +4050,6 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                     ProcMesh->DestroyComponent();
                     continue;
                 }
-                TArray<FStaticMaterial> StaticMaterials;
-                for (int32 MaterialIndex = 0; MaterialIndex < ProcMesh->GetNumMaterials(); ++MaterialIndex)
-                {
-                    const FName SlotName(*FString::Printf(TEXT("Material_%d"), MaterialIndex));
-                    StaticMaterials.Add(FStaticMaterial(ProcMesh->GetMaterial(MaterialIndex), SlotName, SlotName));
-                }
-                DynamicStaticMesh->SetStaticMaterials(StaticMaterials);
                 DynamicStaticMeshesById.Add(CurrentMeshId, DynamicStaticMesh);
                 ProcMesh->DestroyComponent();
                 ProcMesh = nullptr;
