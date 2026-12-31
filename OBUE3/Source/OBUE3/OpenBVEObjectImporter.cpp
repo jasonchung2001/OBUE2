@@ -1566,6 +1566,16 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
                     (FPlatformTime::Seconds() - SnapshotActivationStartSeconds) * 1000.0);
             }
             // Otherwise, process a pending train snapshot.
+            else if (bInitialTrainSnapshotImported && IpcActor->CabObjectSnapshotReceived && IpcActor->CabObjectSnapshotRevision != LastProcessedCabSnapshotRevision &&
+                IpcActor->CabObjectSnapshotJson.IsValid() && !IpcActor->CabObjectSnapshotJson->IsEmpty())
+            {
+                bSnapshotProcessingActive = true;
+                bActiveSnapshotIsTrain = true;
+                bActiveSnapshotIsCab = true;
+                ActiveSnapshotRevision = IpcActor->CabObjectSnapshotRevision;
+                ActiveSnapshotJson = MoveTemp(IpcActor->CabObjectSnapshotJson);
+                UE_LOG(LogTemp, Display, TEXT("[OpenBVE Cab Objects] Started snapshot revision %d | JSON=%d characters."), ActiveSnapshotRevision, ActiveSnapshotJson.IsValid() ? TEXT("true") : TEXT("false"), ActiveSnapshotJson.IsValid() ? ActiveSnapshotJson->Len() : 0);
+            }
             else if (IpcActor->TrainObjectSnapshotReceived &&
                 IpcActor->TrainObjectSnapshotRevision != LastProcessedTrainSnapshotRevision &&
                 IpcActor->TrainObjectSnapshotJson.IsValid() && !IpcActor->TrainObjectSnapshotJson->IsEmpty())
@@ -1582,16 +1592,6 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
                     ActiveSnapshotRevision,
                     ActiveSnapshotJson.IsValid() ? TEXT("true") : TEXT("false"),
                     ActiveSnapshotJson.IsValid() ? ActiveSnapshotJson->Len() : 0);
-            }
-            else if (bInitialTrainSnapshotImported && IpcActor->CabObjectSnapshotReceived && IpcActor->CabObjectSnapshotRevision != LastProcessedCabSnapshotRevision &&
-                IpcActor->CabObjectSnapshotJson.IsValid() && !IpcActor->CabObjectSnapshotJson->IsEmpty())
-            {
-                bSnapshotProcessingActive = true;
-                bActiveSnapshotIsTrain = true;
-                bActiveSnapshotIsCab = true;
-                ActiveSnapshotRevision = IpcActor->CabObjectSnapshotRevision;
-                ActiveSnapshotJson = MoveTemp(IpcActor->CabObjectSnapshotJson);
-                UE_LOG(LogTemp, Display, TEXT("[OpenBVE Cab Objects] Started snapshot revision %d | JSON=%d characters."), ActiveSnapshotRevision, ActiveSnapshotJson.IsValid() ? ActiveSnapshotJson->Len() : 0);
             }
             else if (IpcActor->DynamicObjectSnapshotReceived &&
                 IpcActor->DynamicObjectSnapshotRevision != LastProcessedDynamicSnapshotRevision &&
