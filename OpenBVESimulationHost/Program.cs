@@ -71,6 +71,18 @@ namespace OpenBVESimulationHost
                     trainThread.IsBackground = true;
                     trainThread.Start();
 
+                    // The player's animated interior/cab objects use a separate
+                    // OpenBVE channel so cab snapshots cannot block train updates.
+                    var cabThread = new Thread(() =>
+                    {
+                        using (var cabAdapter = new OpenBveSimulationAdapter("OpenBVE.Simulation.Cab"))
+                        {
+                            new NamedPipeHost(pipeName + ".Cab", cabAdapter).Run(shutdown.Token);
+                        }
+                    });
+                    cabThread.IsBackground = true;
+                    cabThread.Start();
+
                     host.Run(shutdown.Token);
                 }
             }
