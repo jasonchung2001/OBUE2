@@ -8,6 +8,12 @@ namespace OpenBVESimulationHost.Protocol
     {
         [DataMember(Name = "type")] public string Type { get; set; }
         [DataMember(Name = "status")] public string Status { get; set; }
+        [DataMember(Name = "activeInstanceIds", EmitDefaultValue = false)] public List<int> ActiveInstanceIds { get; set; }
+        [DataMember(Name = "carTransforms", EmitDefaultValue = false)] public double[] CarTransforms { get; set; }
+        [DataMember(Name = "referenceTransform", EmitDefaultValue = false)] public double[] ReferenceTransform { get; set; }
+        [DataMember(Name = "referenceCamera", EmitDefaultValue = false)] public double[] ReferenceCamera { get; set; }
+        [DataMember(Name = "routeBrightness", EmitDefaultValue = false)] public double? RouteBrightness { get; set; }
+        [DataMember(Name = "cameraAmbient", EmitDefaultValue = false)] public double[] CameraAmbient { get; set; }
         [DataMember(Name = "meshDefinitions")] public List<StaticMeshDefinition> MeshDefinitions { get; set; }
         [DataMember(Name = "instances")] public List<StaticObjectInstance> Instances { get; set; }
         [DataMember(Name = "lightingAmount")]
@@ -79,6 +85,8 @@ namespace OpenBVESimulationHost.Protocol
     [DataContract]
     public sealed class StaticObjectInstance
     {
+        [DataMember(Name = "carIndex", EmitDefaultValue = true)] public int CarIndex { get; set; }
+        [DataMember(Name = "textureOffset", EmitDefaultValue = false)] public double[] TextureOffset { get; set; }
         [DataMember(Name = "instanceId")] public int InstanceId { get; set; }
         [DataMember(Name = "meshId")] public int MeshId { get; set; }
         [DataMember(Name = "worldPosition")] public double[] WorldPosition { get; set; }
