@@ -1848,6 +1848,10 @@ void AOpenBVEObjectImporter::ClearImportedObjects()
     LastProcessedSnapshotRevision = INDEX_NONE;
     LastProcessedTrainSnapshotRevision = INDEX_NONE;
     LastProcessedDynamicSnapshotRevision = INDEX_NONE;
+    LastProcessedCabSnapshotRevision = INDEX_NONE;
+    bActiveSnapshotIsCab = false;
+    bPendingJsonParseIsCab = false;
+    bPreparedTextureWaitIsCab = false;
     bInitialTrainSnapshotImported = false;
     InitialTrainRequiredTextureIds.Reset();
 }
@@ -1871,11 +1875,14 @@ void AOpenBVEObjectImporter::ResetImportedSession(const FString& NewSessionId)
     CachedSceneryRoot.Reset();
     CachedTrainRoot.Reset();
     CachedDynamicRoot.Reset();
+    CachedCabRoot.Reset();
     CachedMeshDefinitions.Reset();
     LoggedMissingMeshIds.Reset();
     CachedSceneryRevision = INDEX_NONE;
     CachedTrainRevision = INDEX_NONE;
     CachedDynamicRevision = INDEX_NONE;
+    CachedCabRevision = INDEX_NONE;
+    LastProcessedCabSnapshotRevision = INDEX_NONE;
     LastEnvironmentAppliedSceneryRevision = INDEX_NONE;
     LastRouteBrightnessAppliedTrainRevision = INDEX_NONE;
     LastSnapshotWaitDiagnosticSeconds = 0.0;
