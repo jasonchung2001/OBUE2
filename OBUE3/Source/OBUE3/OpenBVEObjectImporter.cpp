@@ -1565,7 +1565,7 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
                     (ActiveSnapshotJson.IsValid() ? ActiveSnapshotJson->Len() : 0), 
                     (FPlatformTime::Seconds() - SnapshotActivationStartSeconds) * 1000.0);
             }
-            // Otherwise, process a pending train snapshot.
+            // After the initial train import, prioritize the higher-rate animated cab channel.
             else if (bInitialTrainSnapshotImported && IpcActor->CabObjectSnapshotReceived && IpcActor->CabObjectSnapshotRevision != LastProcessedCabSnapshotRevision &&
                 IpcActor->CabObjectSnapshotJson.IsValid() && !IpcActor->CabObjectSnapshotJson->IsEmpty())
             {
