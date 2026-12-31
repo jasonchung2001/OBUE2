@@ -42,8 +42,8 @@ struct FDynamicInstanceGroupKey
 };
 
 /**
- * Builds static OpenBVE track objects from the snapshot supplied by AOpenBVEIpcActor.
- * This first importer creates one procedural component per exported instance.
+ * Imports OpenBVE scenery and train geometry, and batches dynamic train objects
+ * into instanced static-mesh components grouped by source mesh and car anchor.
  */
 UCLASS()
 class OBUE3_API AOpenBVEObjectImporter : public AActor
