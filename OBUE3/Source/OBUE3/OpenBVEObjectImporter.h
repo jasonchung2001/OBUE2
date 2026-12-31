@@ -102,6 +102,7 @@ private:
     int32 LastProcessedSnapshotRevision = INDEX_NONE;
     int32 LastProcessedTrainSnapshotRevision = INDEX_NONE;
     int32 LastProcessedDynamicSnapshotRevision = INDEX_NONE;
+    int32 LastProcessedCabSnapshotRevision = INDEX_NONE;
 
     // Revision guards and rate limiter used by the early environment/brightness
     // application and snapshot texture-wait diagnostics in OpenBVEObjectImporter.cpp.
@@ -112,6 +113,7 @@ private:
     bool bSnapshotProcessingActive = false;
     bool bActiveSnapshotIsTrain = false;
     bool bActiveSnapshotIsDynamic = false;
+    bool bActiveSnapshotIsCab = false;
     int32 ActiveSnapshotRevision = INDEX_NONE;
     TSharedPtr<FString, ESPMode::ThreadSafe> ActiveSnapshotJson;
 
@@ -120,6 +122,7 @@ private:
     bool bSnapshotJsonParseInProgress = false;
     bool bPendingJsonParseIsTrain = false;
     bool bPendingJsonParseIsDynamic = false;
+    bool bPendingJsonParseIsCab = false;
     int32 PendingJsonParseRevision = INDEX_NONE;
     int32 CachedSnapshotJsonLength = 0;
 
@@ -127,6 +130,7 @@ private:
     TSharedPtr<FJsonObject> CachedSceneryRoot;
     TSharedPtr<FJsonObject> CachedTrainRoot;
     TSharedPtr<FJsonObject> CachedDynamicRoot;
+    TSharedPtr<FJsonObject> CachedCabRoot;
     TMap<int32, TSharedPtr<FJsonObject>> CachedMeshDefinitions;
     // Avoid repeating the same missing-definition warning on every dynamic snapshot.
     TSet<int32> LoggedMissingMeshIds;
@@ -136,6 +140,7 @@ private:
     bool bPreparedTextureWaitCacheValid = false;
     bool bPreparedTextureWaitIsTrain = false;
     bool bPreparedTextureWaitIsDynamic = false;
+    bool bPreparedTextureWaitIsCab = false;
     int32 PreparedTextureWaitRevision = INDEX_NONE;
     TSet<FString> PreparedRequiredTextureIds;
 
@@ -147,6 +152,7 @@ private:
     int32 CachedSceneryRevision = INDEX_NONE;
     int32 CachedTrainRevision = INDEX_NONE;
     int32 CachedDynamicRevision = INDEX_NONE;
+    int32 CachedCabRevision = INDEX_NONE;
 
     
 
@@ -156,7 +162,8 @@ private:
         TSharedPtr<FString, ESPMode::ThreadSafe>& SnapshotJson,
         bool bTrainSnapshot,
         int32 SnapshotRevision,
-        bool bDynamicSnapshot = false);
+        bool bDynamicSnapshot = false,
+        bool bCabSnapshot = false);
 
     void ResetImportedSession(const FString& NewSessionId);
 
