@@ -157,6 +157,7 @@ public:
     std::atomic<bool> bStaticPending{ false };
     std::atomic<bool> bTrainPending{ false };
     std::atomic<bool> bDynamicPending{ false };
+    std::atomic<bool> bCabPending{ false };
 
 
     virtual uint32 Run() override
@@ -195,6 +196,18 @@ public:
             });
         TUniquePtr<FRunnableThread> TrainThread(
             FRunnableThread::Create(&TrainWorker, TEXT("OpenBVETrainWorker")));
+
+        FOpenBVEChannelWorker CabWorker(bStopRequested,
+            L"\\\\.\\pipe\\OpenBVE.Unreal.Cab", "{\"type\":\"getCabObjectSnapshot\"}\n",
+            TEXT("getCabObjectSnapshot"), 1.0 / 60.0,
+            [this]() { return bInitialSnapshotLoadingComplete.load(std::memory_order_acquire) && !bCabPending; },
+            [this](FString&& Response)
+            {
+                bCabPending = true;
+                CabObjectSnapshotQueue.Enqueue(MakeShared<FString, ESPMode::ThreadSafe>(MoveTemp(Response)));
+            });
+        TUniquePtr<FRunnableThread> CabThread(
+            FRunnableThread::Create(&CabWorker, TEXT("OpenBVECabWorker")));
 
         FOpenBVEChannelWorker OthersWorker(bStopRequested,
             L"\\\\.\\pipe\\OpenBVE.Unreal.Others", "{\"type\":\"getOtherTrainStates\"}\n",
@@ -637,6 +650,11 @@ public:
     {
         return DynamicObjectSnapshotQueue.Dequeue(OutResponse);
     }
+
+    bool DequeueCabObjectSnapshot(TSharedPtr<FString, ESPMode::ThreadSafe>& OutResponse)
+    {
+        return CabObjectSnapshotQueue.Dequeue(OutResponse);
+    }
     bool DequeueTextureResponse(FString& OutResponse)
     {
         if (!TextureResponseQueue.Dequeue(OutResponse))
@@ -707,6 +725,7 @@ private:
     TQueue<TSharedPtr<FString, ESPMode::ThreadSafe>, EQueueMode::Mpsc> StaticObjectSnapshotQueue;
     TQueue<TSharedPtr<FString, ESPMode::ThreadSafe>, EQueueMode::Mpsc> TrainObjectSnapshotQueue;
     TQueue<TSharedPtr<FString, ESPMode::ThreadSafe>, EQueueMode::Mpsc> DynamicObjectSnapshotQueue;
+    TQueue<TSharedPtr<FString, ESPMode::ThreadSafe>, EQueueMode::Mpsc> CabObjectSnapshotQueue;
 
     TQueue<FString, EQueueMode::Mpsc> TextureRequestQueue;
     std::atomic<int32> TextureRequestsQueuedCount{ 0 };
@@ -1049,6 +1068,16 @@ void AOpenBVEIpcActor::Tick(float DeltaTime)
         ++SnapshotHandoffs;
     }
 
+    TSharedPtr<FString, ESPMode::ThreadSafe> CabSnapshotResponse;
+    while (Worker->DequeueCabObjectSnapshot(CabSnapshotResponse))
+    {
+        SnapshotCharactersHandedOff += CabSnapshotResponse.IsValid() ? CabSnapshotResponse->Len() : 0;
+        CabObjectSnapshotJson = MoveTemp(CabSnapshotResponse);
+        CabObjectSnapshotReceived = CabObjectSnapshotJson.IsValid();
+        ++CabObjectSnapshotRevision;
+        ++SnapshotHandoffs;
+    }
+
     TSharedPtr<FString, ESPMode::ThreadSafe> TrainSnapshotResponse;
     while (Worker->DequeueTrainObjectSnapshot(TrainSnapshotResponse))
     {
@@ -1155,14 +1184,19 @@ void AOpenBVEIpcActor::RequestTexture(
 
 void AOpenBVEIpcActor::NotifySnapshotImportComplete(
     bool bTrainSnapshot,
-    bool bDynamicSnapshot)
+    bool bDynamicSnapshot,
+    bool bCabSnapshot)
 {
     if (Worker == nullptr)
     {
         return;
     }
 
-    if (bTrainSnapshot)
+    if (bCabSnapshot)
+    {
+        Worker->bCabPending.store(false, std::memory_order_release);
+    }
+    else if (bTrainSnapshot)
     {
         Worker->bTrainPending.store(false, std::memory_order_release);
     }
@@ -1177,7 +1211,7 @@ void AOpenBVEIpcActor::NotifySnapshotImportComplete(
 
     UE_LOG(LogTemp, Verbose,
         TEXT("[OpenBVE IPC] %s snapshot import completed; next refresh may be requested."),
-        bTrainSnapshot ? TEXT("Train") :
+        bCabSnapshot ? TEXT("Cab") : (bTrainSnapshot ? TEXT("Train") :
             (bDynamicSnapshot ? TEXT("Dynamic") : TEXT("Scenery")));
 }
 
