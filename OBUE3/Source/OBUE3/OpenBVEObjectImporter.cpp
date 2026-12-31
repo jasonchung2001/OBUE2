@@ -1883,6 +1883,7 @@ void AOpenBVEObjectImporter::ClearImportedObjects()
     DynamicInstanceGroups.Reset();
     DynamicInstanceLocations.Reset();
     DynamicStaticMeshesById.Reset();
+    FailedDynamicStaticMeshIds.Reset();
 
     for (const TObjectPtr<UProceduralMeshComponent>& Component : ImportedComponents)
     {
@@ -3535,7 +3536,8 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         TMap<int32, FOpenBVESectionBuildData>& Sections = *CachedSections;
 
         const bool bBuildDynamicStaticMesh = bDynamicSnapshot &&
-            !IsValid(DynamicStaticMeshesById.FindRef(CurrentMeshId).Get());
+            !IsValid(DynamicStaticMeshesById.FindRef(CurrentMeshId).Get()) &&
+            !FailedDynamicStaticMeshIds.Contains(CurrentMeshId);
         UProceduralMeshComponent* ProcMesh = nullptr;
         if (!bDynamicSnapshot || bBuildDynamicStaticMesh)
         {
@@ -4172,7 +4174,30 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                 FMeshDescription MeshDescription = BuildMeshDescription(ProcMesh);
                 if (MeshDescription.Polygons().Num() == 0)
                 {
-                    UE_LOG(LogTemp, Error, TEXT("[OpenBVE Dynamic Instancing] Mesh %d produced an empty MeshDescription."), CurrentMeshId);
+                    int32 SectionsWithTriangles = 0;
+                    int32 TotalTriangles = 0;
+                    int32 TotalVertices = 0;
+                    for (const TPair<int32, FOpenBVESectionBuildData>& SectionPair : Sections)
+                    {
+                        const FOpenBVESectionBuildData& Section = SectionPair.Value;
+                        TotalVertices += Section.Vertices.Num();
+                        if (Section.Triangles.Num() >= 3)
+                        {
+                            ++SectionsWithTriangles;
+                            TotalTriangles += Section.Triangles.Num() / 3;
+                        }
+                    }
+
+                    FailedDynamicStaticMeshIds.Add(CurrentMeshId);
+                    UE_LOG(
+                        LogTemp,
+                        Warning,
+                        TEXT("[OpenBVE Dynamic Instancing] Skipping mesh with no buildable geometry | Mesh=%d | MaterialSections=%d | SectionsWithTriangles=%d | Vertices=%d | Triangles=%d. This mesh ID will not be rebuilt for every snapshot."),
+                        CurrentMeshId,
+                        Sections.Num(),
+                        SectionsWithTriangles,
+                        TotalVertices,
+                        TotalTriangles);
                     ProcMesh->DestroyComponent();
                     continue;
                 }
@@ -4190,7 +4215,12 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                 const TArray<const FMeshDescription*> Descriptions = { &MeshDescription };
                 if (!DynamicStaticMesh->BuildFromMeshDescriptions(Descriptions, BuildParams))
                 {
-                    UE_LOG(LogTemp, Error, TEXT("[OpenBVE Dynamic Instancing] Failed to build runtime static mesh %d."), CurrentMeshId);
+                    FailedDynamicStaticMeshIds.Add(CurrentMeshId);
+                    UE_LOG(
+                        LogTemp,
+                        Warning,
+                        TEXT("[OpenBVE Dynamic Instancing] Runtime static-mesh build failed for mesh %d; suppressing repeated rebuild attempts for this session."),
+                        CurrentMeshId);
                     ProcMesh->DestroyComponent();
                     continue;
                 }
