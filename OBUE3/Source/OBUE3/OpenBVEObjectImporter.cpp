@@ -1583,6 +1583,17 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
                     ActiveSnapshotJson.IsValid() ? TEXT("true") : TEXT("false"),
                     ActiveSnapshotJson.IsValid() ? ActiveSnapshotJson->Len() : 0);
             }
+            else if (IpcActor->TrainObjectSnapshotReceived && IpcActor->TrainObjectSnapshotRevision == LastProcessedTrainSnapshotRevision &&
+                IpcActor->CabObjectSnapshotReceived && IpcActor->CabObjectSnapshotRevision != LastProcessedCabSnapshotRevision &&
+                IpcActor->CabObjectSnapshotJson.IsValid() && !IpcActor->CabObjectSnapshotJson->IsEmpty())
+            {
+                bSnapshotProcessingActive = true;
+                bActiveSnapshotIsTrain = true;
+                bActiveSnapshotIsCab = true;
+                ActiveSnapshotRevision = IpcActor->CabObjectSnapshotRevision;
+                ActiveSnapshotJson = MoveTemp(IpcActor->CabObjectSnapshotJson);
+                UE_LOG(LogTemp, Display, TEXT("[OpenBVE Cab Objects] Started snapshot revision %d | JSON=%d characters."), ActiveSnapshotRevision, ActiveSnapshotJson.IsValid() ? ActiveSnapshotJson->Len() : 0);
+            }
             else if (IpcActor->DynamicObjectSnapshotReceived &&
                 IpcActor->DynamicObjectSnapshotRevision != LastProcessedDynamicSnapshotRevision &&
                 IpcActor->DynamicObjectSnapshotJson.IsValid() &&
@@ -1608,14 +1619,17 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
                 ActiveSnapshotJson,
                 bActiveSnapshotIsTrain,
                 ActiveSnapshotRevision,
-                bActiveSnapshotIsDynamic);
+                bActiveSnapshotIsDynamic,
+                bActiveSnapshotIsCab);
 
             // Check whether this exact snapshot revision has finished importing.
-            const int32 LastProcessedRevision = bActiveSnapshotIsTrain
+            const int32 LastProcessedRevision = bActiveSnapshotIsCab
+                ? LastProcessedCabSnapshotRevision
+                : (bActiveSnapshotIsTrain
                 ? LastProcessedTrainSnapshotRevision
                 : (bActiveSnapshotIsDynamic
                     ? LastProcessedDynamicSnapshotRevision
-                    : LastProcessedSnapshotRevision);
+                    : LastProcessedSnapshotRevision));
 
             if (LastProcessedRevision == ActiveSnapshotRevision)
             {
@@ -1625,7 +1639,8 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
                 {
                     IpcActor->NotifySnapshotImportComplete(
                         bActiveSnapshotIsTrain,
-                        bActiveSnapshotIsDynamic);
+                        bActiveSnapshotIsDynamic,
+                        bActiveSnapshotIsCab);
                 }
 
                 UE_LOG(
@@ -1649,6 +1664,7 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
                 bSnapshotProcessingActive = false;
                 bActiveSnapshotIsTrain = false;
                 bActiveSnapshotIsDynamic = false;
+                bActiveSnapshotIsCab = false;
                 ActiveSnapshotRevision = INDEX_NONE;
                 ActiveSnapshotJson.Reset();
             }
@@ -1920,7 +1936,8 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
     TSharedPtr<FString, ESPMode::ThreadSafe>& SnapshotJson,
     bool bTrainSnapshot,
     int32 SnapshotRevision,
-    bool bDynamicSnapshot)
+    bool bDynamicSnapshot,
+    bool bCabSnapshot)
 {
     if (bTrainSnapshot)
     {
@@ -1943,13 +1960,15 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
     
 
     // Select the cache belonging to this snapshot type.
-    TSharedPtr<FJsonObject>& CachedRoot = bTrainSnapshot
-        ? CachedTrainRoot
-        : (bDynamicSnapshot ? CachedDynamicRoot : CachedSceneryRoot);
+    TSharedPtr<FJsonObject>& CachedRoot = bCabSnapshot
+        ? CachedCabRoot
+        : (bTrainSnapshot ? CachedTrainRoot
+            : (bDynamicSnapshot ? CachedDynamicRoot : CachedSceneryRoot));
 
-    int32& CachedRevision = bTrainSnapshot
-        ? CachedTrainRevision
-        : (bDynamicSnapshot ? CachedDynamicRevision : CachedSceneryRevision);
+    int32& CachedRevision = bCabSnapshot
+        ? CachedCabRevision
+        : (bTrainSnapshot ? CachedTrainRevision
+            : (bDynamicSnapshot ? CachedDynamicRevision : CachedSceneryRevision));
 
     const int32 CurrentRevision = SnapshotRevision;
     if (bTrainSnapshot && SnapshotJson.IsValid())
@@ -1983,6 +2002,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         bSnapshotJsonParseInProgress = true;
         bPendingJsonParseIsTrain = bTrainSnapshot;
         bPendingJsonParseIsDynamic = bDynamicSnapshot;
+        bPendingJsonParseIsCab = bCabSnapshot;
         PendingJsonParseRevision = CurrentRevision;
 
         const TWeakObjectPtr<AOpenBVEObjectImporter> WeakThis(this);
@@ -1997,6 +2017,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             JsonToParse = MoveTemp(JsonToParse),
             bTrainSnapshot,
             bDynamicSnapshot,
+            bCabSnapshot,
             CurrentRevision,
             JsonLength]()
             {
@@ -2019,6 +2040,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                      bParseSucceeded,
                      bTrainSnapshot,
                      bDynamicSnapshot,
+                     bCabSnapshot,
                      CurrentRevision,
                      JsonParseMs,
                     JsonLength]() mutable
@@ -2034,6 +2056,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         if (!Importer->bSnapshotJsonParseInProgress ||
                             Importer->bPendingJsonParseIsTrain != bTrainSnapshot ||
                             Importer->bPendingJsonParseIsDynamic != bDynamicSnapshot ||
+                            Importer->bPendingJsonParseIsCab != bCabSnapshot ||
                             Importer->PendingJsonParseRevision != CurrentRevision)
                         {
                             return;
@@ -2042,6 +2065,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         Importer->bSnapshotJsonParseInProgress = false;
                         Importer->bPendingJsonParseIsTrain = false;
                         Importer->bPendingJsonParseIsDynamic = false;
+                        Importer->bPendingJsonParseIsCab = false;
                         Importer->PendingJsonParseRevision = INDEX_NONE;
 
                         if (!bParseSucceeded || !ParsedRoot.IsValid())
@@ -2054,7 +2078,11 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                                 CurrentRevision);
 
                             // Mark the bad revision as consumed so it is not retried every frame.
-                            if (bTrainSnapshot)
+                            if (bCabSnapshot)
+                            {
+                                Importer->LastProcessedCabSnapshotRevision = CurrentRevision;
+                            }
+                            else if (bTrainSnapshot)
                             {
                                 Importer->LastProcessedTrainSnapshotRevision = CurrentRevision;
                             }
@@ -2078,7 +2106,12 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                             Importer->ResetImportedSession(IncomingSessionId);
                         }
 
-                        if (bTrainSnapshot)
+                        if (bCabSnapshot)
+                        {
+                            Importer->CachedCabRoot = MoveTemp(ParsedRoot);
+                            Importer->CachedCabRevision = CurrentRevision;
+                        }
+                        else if (bTrainSnapshot)
                         {
                             Importer->CachedTrainRoot = MoveTemp(ParsedRoot);
                             Importer->CachedTrainRevision = CurrentRevision;
@@ -2257,6 +2290,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
     if (bPreparedTextureWaitCacheValid &&
         bPreparedTextureWaitIsTrain == bTrainSnapshot &&
         bPreparedTextureWaitIsDynamic == bDynamicSnapshot &&
+        bPreparedTextureWaitIsCab == bCabSnapshot &&
         PreparedTextureWaitRevision == CurrentRevision)
     {
         int32 MissingCachedTextureCount = 0;
@@ -2580,6 +2614,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         bPreparedTextureWaitCacheValid = true;
         bPreparedTextureWaitIsTrain = bTrainSnapshot;
         bPreparedTextureWaitIsDynamic = bDynamicSnapshot;
+        bPreparedTextureWaitIsCab = bCabSnapshot;
         PreparedTextureWaitRevision = CurrentRevision;
         PreparedRequiredTextureIds = MoveTemp(RequiredTextureIds);
 
@@ -4492,7 +4527,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
     for (const TPair<int32, TObjectPtr<UProceduralMeshComponent>>& Pair
         : TargetComponentsByInstanceId)
     {
-        if (!SnapshotInstanceIds.Contains(Pair.Key))
+        if ((bCabSnapshot && Pair.Key >= 2000000) || (!bCabSnapshot && bTrainSnapshot && Pair.Key < 2000000) || (!bTrainSnapshot && !bCabSnapshot && !SnapshotInstanceIds.Contains(Pair.Key)))
         {
             RemovedInstanceIds.Add(Pair.Key);
         }
@@ -4555,7 +4590,11 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
     ImportedMeshCount = MeshesById.Num();
     bHasImportedSnapshot = true;
 
-    if (bTrainSnapshot)
+    if (bCabSnapshot)
+    {
+        LastProcessedCabSnapshotRevision = SnapshotRevision;
+    }
+    else if (bTrainSnapshot)
     {
         LastProcessedTrainSnapshotRevision = SnapshotRevision;
     }
