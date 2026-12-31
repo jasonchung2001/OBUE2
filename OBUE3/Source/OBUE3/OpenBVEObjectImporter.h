@@ -88,6 +88,12 @@ public:
         meta = (ClampMin = "0.1", ClampMax = "3.0"))
     float BackgroundBrightnessExponent = 0.4f;
 
+    // Allows daytime backgrounds to exceed their original texture brightness
+    // without changing the minimum brightness used at night.
+    UPROPERTY(EditAnywhere, Category = "OpenBVE|Background",
+        meta = (ClampMin = "1.0", ClampMax = "4.0"))
+    float BackgroundBrightnessMultiplier = 1.5f;
+
 protected:
     virtual void BeginPlay() override;
 
