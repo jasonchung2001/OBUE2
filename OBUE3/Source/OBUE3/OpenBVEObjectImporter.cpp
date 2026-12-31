@@ -6,6 +6,9 @@
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "ProceduralMeshComponent.h"
+#include "ProceduralMeshConversion.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Dom/JsonObject.h"
@@ -2657,6 +2660,31 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
     TMap<FIntPoint, TObjectPtr<UMaterialInstanceDynamic>>
         SnapshotMaterialCache;
 
+    // Remove one dynamic ISMC instance and repair all shifted indices in its group.
+    auto RemoveDynamicInstance = [this](int32 InstanceId)
+    {
+        const FDynamicInstanceLocation* Location = DynamicInstanceLocations.Find(InstanceId);
+        if (!Location) return;
+        const FDynamicInstanceGroupKey Key = Location->Group;
+        const int32 RemovedIndex = Location->InstanceIndex;
+        UInstancedStaticMeshComponent* Component = DynamicInstanceGroups.FindRef(Key).Get();
+        if (IsValid(Component) && RemovedIndex >= 0 && RemovedIndex < Component->GetInstanceCount())
+        {
+            Component->RemoveInstance(RemovedIndex);
+            for (TPair<int32, FDynamicInstanceLocation>& Pair : DynamicInstanceLocations)
+            {
+                if (Pair.Key != InstanceId && Pair.Value.Group == Key && Pair.Value.InstanceIndex > RemovedIndex)
+                    --Pair.Value.InstanceIndex;
+            }
+            if (Component->GetInstanceCount() == 0)
+            {
+                Component->DestroyComponent();
+                DynamicInstanceGroups.Remove(Key);
+            }
+        }
+        DynamicInstanceLocations.Remove(InstanceId);
+    };
+
     int32 InteriorFieldPresentCount = 0;
     int32 InteriorBoolReadCount = 0;
     int32 InteriorTrueCount = 0;
@@ -2783,7 +2811,23 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         // when the mesh ID changes; a transform-only update would leave stale geometry.
         TMap<int32, int32>& InstanceMeshIds =
             bTrainSnapshot ? TrainInstanceMeshIds : DynamicInstanceMeshIds;
-        if (bDynamicSnapshot || bTrainSnapshot)
+        if (bDynamicSnapshot)
+        {
+            if (int32* PreviousMeshId = DynamicInstanceMeshIds.Find(InstanceId))
+            {
+                if (*PreviousMeshId != static_cast<int32>(MeshIdNumber))
+                {
+                    RemoveDynamicInstance(InstanceId);
+                    DynamicInstanceMeshIds.Remove(InstanceId);
+                }
+            }
+            if (DynamicInstanceLocations.Contains(InstanceId))
+            {
+                ++DebugExistingComponent;
+                continue; // Its car-relative transform is refreshed in the placement pass.
+            }
+        }
+        else if (bTrainSnapshot)
         {
             if (int32* PreviousMeshId = InstanceMeshIds.Find(InstanceId))
             {
@@ -3323,28 +3367,23 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
         TMap<int32, FOpenBVESectionBuildData>& Sections = *CachedSections;
 
-        const double ComponentCreationStartSeconds = FPlatformTime::Seconds();
-        UProceduralMeshComponent* ProcMesh = NewObject<UProceduralMeshComponent>(
-            this,
-            UProceduralMeshComponent::StaticClass(),
-            NAME_None,
-            RF_Transactional);
-
-        if (!ProcMesh)
+        const bool bBuildDynamicStaticMesh = bDynamicSnapshot &&
+            !IsValid(DynamicStaticMeshesById.FindRef(CurrentMeshId).Get());
+        UProceduralMeshComponent* ProcMesh = nullptr;
+        if (!bDynamicSnapshot || bBuildDynamicStaticMesh)
         {
-            continue;
+            const double ComponentCreationStartSeconds = FPlatformTime::Seconds();
+            ProcMesh = NewObject<UProceduralMeshComponent>(this, UProceduralMeshComponent::StaticClass(), NAME_None, RF_Transactional);
+            if (!ProcMesh) continue;
+            ProcMesh->SetupAttachment(RootComponent);
+            ProcMesh->SetMobility(EComponentMobility::Movable);
+            ProcMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            ProcMesh->bUseAsyncCooking = false;
+            ProcMesh->bVisibleInRayTracing = false;
+            ProcMesh->RegisterComponent();
+            ComponentCreationSeconds += FPlatformTime::Seconds() - ComponentCreationStartSeconds;
+            ++NewProceduralComponents;
         }
-
-        ProcMesh->SetupAttachment(RootComponent);
-        ProcMesh->SetMobility(EComponentMobility::Movable);
-        ProcMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        ProcMesh->bUseAsyncCooking = false;
-        // Thousands of sections on a large train crashed the ray tracing renderer.
-        ProcMesh->bVisibleInRayTracing = false;
-        ProcMesh->RegisterComponent();
-        ComponentCreationSeconds +=
-            FPlatformTime::Seconds() - ComponentCreationStartSeconds;
-        ++NewProceduralComponents;
 
         TArray<int32> SortedMaterialIndices;
         Sections.GetKeys(SortedMaterialIndices);
@@ -3356,6 +3395,11 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             if (Section.Triangles.Num() < 3)
             {
                 continue;
+            }
+
+            if (bDynamicSnapshot && !bBuildDynamicStaticMesh)
+            {
+                continue; // The shared static mesh already contains this geometry/material layout.
             }
 
             FString ValidationFailure;
@@ -3951,6 +3995,80 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                 FPlatformTime::Seconds() - MaterialSetupStartSeconds;
             ++MaterialSectionsProcessed;
         }
+
+        if (bDynamicSnapshot)
+        {
+            UStaticMesh* DynamicStaticMesh = DynamicStaticMeshesById.FindRef(CurrentMeshId).Get();
+            if (bBuildDynamicStaticMesh)
+            {
+                if (!IsValid(ProcMesh)) continue;
+                FMeshDescription MeshDescription = BuildMeshDescription(ProcMesh);
+                if (MeshDescription.Polygons().Num() == 0)
+                {
+                    UE_LOG(LogTemp, Error, TEXT("[OpenBVE Dynamic Instancing] Mesh %d produced an empty MeshDescription."), CurrentMeshId);
+                    ProcMesh->DestroyComponent();
+                    continue;
+                }
+                DynamicStaticMesh = NewObject<UStaticMesh>(this, NAME_None, RF_Transient);
+                if (!IsValid(DynamicStaticMesh))
+                {
+                    ProcMesh->DestroyComponent();
+                    continue;
+                }
+                DynamicStaticMesh->InitResources();
+                DynamicStaticMesh->SetLightingGuid();
+                UStaticMesh::FBuildMeshDescriptionsParams BuildParams;
+                BuildParams.bFastBuild = true;
+                BuildParams.bAllowCpuAccess = true;
+                const TArray<const FMeshDescription*> Descriptions = { &MeshDescription };
+                if (!DynamicStaticMesh->BuildFromMeshDescriptions(Descriptions, BuildParams))
+                {
+                    UE_LOG(LogTemp, Error, TEXT("[OpenBVE Dynamic Instancing] Failed to build runtime static mesh %d."), CurrentMeshId);
+                    ProcMesh->DestroyComponent();
+                    continue;
+                }
+                TArray<FStaticMaterial> StaticMaterials;
+                for (int32 MaterialIndex = 0; MaterialIndex < ProcMesh->GetNumMaterials(); ++MaterialIndex)
+                {
+                    const FName SlotName(*FString::Printf(TEXT("Material_%d"), MaterialIndex));
+                    StaticMaterials.Add(FStaticMaterial(ProcMesh->GetMaterial(MaterialIndex), SlotName, SlotName));
+                }
+                DynamicStaticMesh->SetStaticMaterials(StaticMaterials);
+                DynamicStaticMeshesById.Add(CurrentMeshId, DynamicStaticMesh);
+                ProcMesh->DestroyComponent();
+                ProcMesh = nullptr;
+                UE_LOG(LogTemp, Display, TEXT("[OpenBVE Dynamic Instancing] Built shared static mesh %d | Sections=%d | Materials=%d"),
+                    CurrentMeshId, Sections.Num(), StaticMaterials.Num());
+            }
+            if (!IsValid(DynamicStaticMesh)) continue;
+
+            double CarIndexNumber = -1.0;
+            Instance->TryGetNumberField(TEXT("carIndex"), CarIndexNumber);
+            if (CarIndexNumber < 0.0)
+            {
+                UE_LOG(LogTemp, Warning, TEXT("[OpenBVE Dynamic Instancing] Instance %d has no valid carIndex; skipping."), InstanceId);
+                continue;
+            }
+            const FDynamicInstanceGroupKey GroupKey{ CurrentMeshId, static_cast<int32>(CarIndexNumber) };
+            UInstancedStaticMeshComponent* GroupComponent = DynamicInstanceGroups.FindRef(GroupKey).Get();
+            if (!IsValid(GroupComponent))
+            {
+                GroupComponent = NewObject<UInstancedStaticMeshComponent>(this, NAME_None, RF_Transient);
+                if (!IsValid(GroupComponent)) continue;
+                GroupComponent->SetMobility(EComponentMobility::Movable);
+                GroupComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+                GroupComponent->SetStaticMesh(DynamicStaticMesh);
+                GroupComponent->SetupAttachment(RootComponent);
+                GroupComponent->RegisterComponent();
+                DynamicInstanceGroups.Add(GroupKey, GroupComponent);
+            }
+            const int32 NewIndex = GroupComponent->AddInstance(FTransform::Identity, false);
+            DynamicInstanceLocations.Add(InstanceId, FDynamicInstanceLocation{ GroupKey, NewIndex });
+            DynamicInstanceMeshIds.Add(InstanceId, CurrentMeshId);
+            ++DebugCreatedComponent;
+            ++ImportedInstanceCount;
+            continue;
+        }
         TArray<double> ModelMatrixValues;
 
         if (ReadNumberArray(
@@ -4279,6 +4397,39 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             {
                 continue;
             }
+            if (bDynamicSnapshot)
+            {
+                FDynamicInstanceLocation* Location = DynamicInstanceLocations.Find(static_cast<int32>(Id));
+                if (!Location) continue;
+                UInstancedStaticMeshComponent* GroupComponent = DynamicInstanceGroups.FindRef(Location->Group).Get();
+                if (!IsValid(GroupComponent) || Location->InstanceIndex < 0 || Location->InstanceIndex >= GroupComponent->GetInstanceCount()) continue;
+                FMatrix DynamicSource = FMatrix::Identity;
+                for (int32 Row = 0; Row < 3; ++Row)
+                    for (int32 Column = 0; Column < 3; ++Column)
+                        DynamicSource.M[Row][Column] = (*M)[Row * 4 + Column]->AsNumber();
+                FMatrix DynamicWorld = Axes.GetTransposed() * FlipZ * DynamicSource * FlipZ * Axes;
+                DynamicWorld.SetOrigin(ConvertOpenBVEPosition(FVector((*M)[12]->AsNumber(), (*M)[13]->AsNumber(), -(*M)[14]->AsNumber())));
+                double CarKey = -1.0;
+                (*Item)->TryGetNumberField(TEXT("carIndex"), CarKey);
+                const int32 CarIndex = static_cast<int32>(CarKey);
+                const FTransform* CarAtSnapshot = CarKey >= 0.0 ? OtherCarsAtSnapshot.Find(CarIndex) : nullptr;
+                if (!CarAtSnapshot) continue;
+                USceneComponent* Anchor = OtherCarAnchors.FindRef(CarIndex).Get();
+                if (!IsValid(Anchor))
+                {
+                    Anchor = NewObject<USceneComponent>(this);
+                    Anchor->SetMobility(EComponentMobility::Movable);
+                    Anchor->RegisterComponent();
+                    Anchor->SetWorldTransform(*CarAtSnapshot);
+                    OtherCarAnchors.Add(CarIndex, Anchor);
+                }
+                if (GroupComponent->GetAttachParent() != Anchor)
+                    GroupComponent->AttachToComponent(Anchor, FAttachmentTransformRules::KeepWorldTransform);
+                const FTransform Relative = FTransform(DynamicWorld).GetRelativeTransform(*CarAtSnapshot);
+                GroupComponent->UpdateInstanceTransform(Location->InstanceIndex, Relative, false, true, true);
+                continue;
+            }
+
             TObjectPtr<UProceduralMeshComponent>* Found =
                 TargetComponentsByInstanceId.Find(static_cast<int32>(Id));
             if (!Found || !IsValid(Found->Get()))
@@ -4469,6 +4620,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         {
             continue;
         }
+        if (bDynamicSnapshot) continue; // Animated objects do not use texture-offset UV mutation.
         TObjectPtr<UProceduralMeshComponent>* Found =
             TargetComponentsByInstanceId.Find(static_cast<int32>(Id));
         if (!Found || !IsValid(Found->Get()))
@@ -4510,7 +4662,12 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
     }
 
     TArray<int32> RemovedInstanceIds;
-    if (bTrainSnapshot)
+    if (bDynamicSnapshot)
+    {
+        for (const TPair<int32, FDynamicInstanceLocation>& Pair : DynamicInstanceLocations)
+            if (!SnapshotInstanceIds.Contains(Pair.Key)) RemovedInstanceIds.Add(Pair.Key);
+    }
+    else if (bTrainSnapshot)
     {
         UE_LOG(
             LogTemp,
@@ -4541,6 +4698,12 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
     for (int32 InstanceId : RemovedInstanceIds)
     {
+        if (bDynamicSnapshot)
+        {
+            RemoveDynamicInstance(InstanceId);
+            DynamicInstanceMeshIds.Remove(InstanceId);
+            continue;
+        }
         TObjectPtr<UProceduralMeshComponent>* Component =
             TargetComponentsByInstanceId.Find(InstanceId);
 
@@ -4573,7 +4736,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         TargetComponentsByInstanceId.Remove(InstanceId);
     }
 
-    ImportedInstanceCount = TargetComponentsByInstanceId.Num();
+    ImportedInstanceCount = bDynamicSnapshot ? DynamicInstanceLocations.Num() : TargetComponentsByInstanceId.Num();
     if (bTrainSnapshot)
     {
         UE_LOG(
