@@ -5773,7 +5773,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         const double TextureUpdateSubmitMs =
             (FPlatformTime::Seconds() - TextureUpdateStartSeconds) * 1000.0;
         TSharedPtr<FRenderCommandFence> TextureFence = MakeShared<FRenderCommandFence>();
-        TextureFence->BeginFence();
+        TextureFence->BeginFence(FRenderCommandFence::ESyncDepth::RHIThread);
         CreatedTextures.Add(TextureId, NewTexture);
         TextureResourceFences.Add(TextureId, TextureFence);
 
