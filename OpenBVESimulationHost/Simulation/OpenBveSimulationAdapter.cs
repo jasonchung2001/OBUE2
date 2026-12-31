@@ -152,6 +152,15 @@ namespace OpenBVESimulationHost.Simulation
             }
         }
 
+        public StaticObjectSnapshot ReadTFOObjectSnapshot()
+        {
+            lock (sync)
+            {
+                EnsureConnected();
+                return client.GetTFOObjectSnapshot();
+            }
+        }
+
         public StaticObjectSnapshot ReadDynamicObjectSnapshot()
         {
             Console.WriteLine("[DYNAMIC SNAPSHOT DEBUG] Method called.");
