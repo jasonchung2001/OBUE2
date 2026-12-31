@@ -314,6 +314,10 @@ private:
     UPROPERTY(Transient)
     TMap<int32, TObjectPtr<UStaticMesh>> DynamicStaticMeshesById;
 
+    // Mesh IDs whose source geometry cannot produce a runtime static mesh.
+    // Cache failures so unchanged dynamic snapshots do not rebuild them every tick.
+    TSet<int32> FailedDynamicStaticMeshIds;
+
     UPROPERTY(Transient)
     TMap<FDynamicInstanceGroupKey, TObjectPtr<UInstancedStaticMeshComponent>> DynamicInstanceGroups;
 
