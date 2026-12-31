@@ -2979,6 +2979,18 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         if (!MeshPtr || !MeshPtr->IsValid())
         {
             ++DebugMissingMesh;
+            if (DebugMissingMesh <= 10)
+            {
+                UE_LOG(
+                    LogTemp,
+                    Warning,
+                    TEXT("[OpenBVE Import Missing Mesh] Type=%s | Revision=%d | Instance=%d | Mesh=%d | CachedMeshCount=%d"),
+                    bTrainSnapshot ? TEXT("TRAIN") : (bDynamicSnapshot ? TEXT("DYNAMIC") : TEXT("SCENERY")),
+                    SnapshotRevision,
+                    InstanceId,
+                    static_cast<int32>(MeshIdNumber),
+                    MeshesById.Num());
+            }
             continue;
         }
         const TSharedPtr<FJsonObject> Mesh = *MeshPtr;
@@ -4547,6 +4559,23 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             DebugCreatedComponent,
             ImportedTrainComponents.Num()
         );
+    }
+    else if (!bDynamicSnapshot)
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[OpenBVE Scenery Import Trace] Revision=%d | SnapshotInstances=%d | ActiveIds=%d | MeshDefinitionsInSnapshot=%d | CachedMeshes=%d | MissingMesh=%d | MissingPosition=%d | Existing=%d | Created=%d | TotalComponents=%d"),
+            SnapshotRevision,
+            InstanceArray ? InstanceArray->Num() : -1,
+            SnapshotInstanceIds.Num(),
+            MeshArray ? MeshArray->Num() : -1,
+            MeshesById.Num(),
+            DebugMissingMesh,
+            DebugMissingPosition,
+            DebugExistingComponent,
+            DebugCreatedComponent,
+            ImportedComponentsByInstanceId.Num());
     }
 
     UE_LOG(LogTemp, Display,
