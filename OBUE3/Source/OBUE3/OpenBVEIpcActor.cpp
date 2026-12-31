@@ -1289,21 +1289,32 @@ void AOpenBVEIpcActor::PublishMergedDynamicAndTFOSnapshot(bool bNewDynamic, bool
                             double Id = -1; V->AsObject()->TryGetNumberField(TEXT("meshId"), Id); Seen.Add(static_cast<int64>(Id));
                         }
                     }
+                    TArray<TSharedPtr<FJsonValue>> IncomingValues;
                     for (const auto& V : *B)
                     {
                         if (!V.IsValid()) continue;
                         if (bIds)
                         {
                             int64 Id = static_cast<int64>(V->AsNumber());
-                            if (!Seen.Contains(Id)) { Combined.Add(V); Seen.Add(Id); }
+                            if (!Seen.Contains(Id)) { IncomingValues.Add(V); Seen.Add(Id); }
                         }
                         else if (bMesh && V->Type == EJson::Object)
                         {
                             double IdValue = -1; V->AsObject()->TryGetNumberField(TEXT("meshId"), IdValue);
                             int64 Id = static_cast<int64>(IdValue);
-                            if (!Seen.Contains(Id)) { Combined.Add(V); Seen.Add(Id); }
+                            if (!Seen.Contains(Id)) { IncomingValues.Add(V); Seen.Add(Id); }
                         }
-                        else Combined.Add(V);
+                        else IncomingValues.Add(V);
+                    }
+                    if (FCString::Strcmp(Field, TEXT("instances")) == 0)
+                    {
+                        // Import TFO components first; ordinary dynamic scenery follows.
+                        IncomingValues.Append(Combined);
+                        Combined = MoveTemp(IncomingValues);
+                    }
+                    else
+                    {
+                        Combined.Append(IncomingValues);
                     }
                 }
                 DynamicObjects->SetArrayField(Field, Combined);
