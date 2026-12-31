@@ -4038,7 +4038,10 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                 for (int32 MaterialIndex = 0; MaterialIndex < ProcMesh->GetNumMaterials(); ++MaterialIndex)
                 {
                     const FName SlotName(*FString::Printf(TEXT("Material_%d"), MaterialIndex));
-                    StaticMaterials.Add(FStaticMaterial(ProcMesh->GetMaterial(MaterialIndex), SlotName, SlotName, nullptr));
+                    FStaticMaterial& StaticMaterial = StaticMaterials.AddDefaulted_GetRef();
+                    StaticMaterial.MaterialInterface = ProcMesh->GetMaterial(MaterialIndex);
+                    StaticMaterial.MaterialSlotName = SlotName;
+                    StaticMaterial.ImportedMaterialSlotName = SlotName;
                 }
                 UStaticMesh::FBuildMeshDescriptionsParams BuildParams;
                 BuildParams.bFastBuild = true;
