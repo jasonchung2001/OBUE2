@@ -4,6 +4,7 @@
 #include "GameFramework/Actor.h"
 #include "Containers/Queue.h"
 #include "HAL/ThreadSafeCounter.h"
+#include "RenderCommandFence.h"
 #include "OpenBVEObjectImporter.generated.h"
 
 class AOpenBVEIpcActor;
@@ -245,6 +246,10 @@ private:
     // Unreal textures created from the decoded OpenBVE RGBA data.
     UPROPERTY(Transient)
     TMap<FString, TObjectPtr<UTexture2D>> CreatedTextures;
+
+    // UObject validity precedes render-thread resource initialization.
+    TMap<FString, TSharedPtr<FRenderCommandFence>> TextureResourceFences;
+    bool IsTextureResourceReady(const FString& TextureId) const;
 
     UTexture2D* CreateTextureFromPixels(
         const FString& TextureId,
