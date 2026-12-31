@@ -119,13 +119,20 @@ namespace OpenBVESimulationHost.Transport
                             request.Type.EndsWith("ObjectSnapshot", StringComparison.Ordinal))
                         {
                             var snapshotTimer = Stopwatch.StartNew();
-                            string raw = simulation.ReadRawSnapshot(request.Type);
-                            writer.WriteLine(raw);
+
+                            // Flush any text written through StreamWriter before
+                            // writing the raw UTF-8 response to the underlying pipe.
                             writer.Flush();
+                            long responseBytes = simulation.CopyRawSnapshot(
+                                request.Type,
+                                pipe);
+                            pipe.Flush();
+
                             Console.WriteLine(
                                 "[HOST IPC PERF] " + request.Type +
                                 " | Total: " + snapshotTimer.Elapsed.TotalMilliseconds.ToString("F1") + " ms" +
-                                " | Characters: " + raw.Length);
+                                " | Bytes streamed: " + responseBytes +
+                                " | Chunk size: 65536");
                             continue;
                         }
 
