@@ -1852,6 +1852,7 @@ void AOpenBVEObjectImporter::ResetImportedSession(const FString& NewSessionId)
     CachedTrainRoot.Reset();
     CachedDynamicRoot.Reset();
     CachedMeshDefinitions.Reset();
+    LoggedMissingMeshIds.Reset();
     CachedSceneryRevision = INDEX_NONE;
     CachedTrainRevision = INDEX_NONE;
     CachedDynamicRevision = INDEX_NONE;
@@ -2979,8 +2980,11 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         if (!MeshPtr || !MeshPtr->IsValid())
         {
             ++DebugMissingMesh;
-            if (DebugMissingMesh <= 10)
+            const int32 MissingMeshId = static_cast<int32>(MeshIdNumber);
+            if (!LoggedMissingMeshIds.Contains(MissingMeshId) &&
+                LoggedMissingMeshIds.Num() < 100)
             {
+                LoggedMissingMeshIds.Add(MissingMeshId);
                 UE_LOG(
                     LogTemp,
                     Warning,
@@ -2988,7 +2992,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                     bTrainSnapshot ? TEXT("TRAIN") : (bDynamicSnapshot ? TEXT("DYNAMIC") : TEXT("SCENERY")),
                     SnapshotRevision,
                     InstanceId,
-                    static_cast<int32>(MeshIdNumber),
+                    MissingMeshId,
                     MeshesById.Num());
             }
             continue;
