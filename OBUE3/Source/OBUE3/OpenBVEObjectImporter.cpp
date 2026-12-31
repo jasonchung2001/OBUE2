@@ -675,7 +675,9 @@ void AOpenBVEObjectImporter::ApplyEnvironment(const TSharedPtr<FJsonObject>& Env
                     static_cast<uint8>((*AmbientColor)[2]->AsNumber()))));
                 double AmbientIntensity = 100.0;
                 Environment->TryGetNumberField(TEXT("ambientLightIntensity"), AmbientIntensity);
-                SkyLight->SetIntensity(static_cast<float>(AmbientIntensity));
+                UE_LOG(LogTemp, Display, TEXT("[OpenBVE Ambient] intensity=%.1f"), AmbientIntensity);
+                // OpenBVE uses 100 for normal; a Sky Light uses 1.
+                SkyLight->SetIntensity(static_cast<float>(AmbientIntensity / 100.0));
                 SkyLight->RecaptureSky();
             }
         }
@@ -1016,7 +1018,7 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
 
         const float Wanted = FMath::Lerp(
             MinimumRouteBackgroundBrightness,
-            1.0f,
+            FMath::Max(1.0f, BackgroundBrightnessMultiplier),
             CurvedBrightness);
 
         if (CurrentRouteBackgroundBrightness < 0.0f)
@@ -1030,7 +1032,9 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
         }
 
         const float BackgroundScale = FMath::Clamp(
-            CurrentRouteBackgroundBrightness, 0.0f, 1.0f);
+            CurrentRouteBackgroundBrightness,
+            0.0f,
+            FMath::Max(1.0f, BackgroundBrightnessMultiplier));
 
         BackgroundMaterial->SetVectorParameterValue(
             TEXT("BaseColor"),
@@ -1310,13 +1314,14 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
     int32 TextureResponsesProcessed = 0;
     const double TextureProcessingStartSeconds = FPlatformTime::Seconds();
 
-    if (IsValid(IpcActor))
+    if (IsValid(IpcActor) && ActiveTextureDecodeJobs == 0)
     {
         FString TextureResponse;
 
-        // Bound response ingestion as well as decode dispatch. This prevents a
-        // large IPC burst from monopolizing one game-thread frame.
-        constexpr int32 MaxTextureResponsesReceivedPerFrame = 8;
+        // Decode only one texture at a time. Do not drain the IPC response queue
+        // while a decode is active: each response may contain a large Base64
+        // payload, and retaining several of them can exhaust virtual memory.
+        constexpr int32 MaxTextureResponsesReceivedPerFrame = 1;
         int32 TextureResponsesReceivedThisFrame = 0;
         while (TextureResponsesReceivedThisFrame < MaxTextureResponsesReceivedPerFrame &&
             IpcActor->DequeueTextureResponse(TextureResponse))
@@ -1325,8 +1330,7 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
             ++TextureResponsesReceivedThisFrame;
         }
 
-        // Bound background work so a burst of responses cannot flood the thread pool.
-        constexpr int32 MaxConcurrentTextureDecodeJobs = 4;
+        constexpr int32 MaxConcurrentTextureDecodeJobs = 1;
         while (ActiveTextureDecodeJobs < MaxConcurrentTextureDecodeJobs &&
             PendingTextureResponseQueue.Dequeue(TextureResponse))
         {
@@ -1852,9 +1856,13 @@ void AOpenBVEObjectImporter::ResetImportedSession(const FString& NewSessionId)
     CachedTrainRoot.Reset();
     CachedDynamicRoot.Reset();
     CachedMeshDefinitions.Reset();
+    LoggedMissingMeshIds.Reset();
     CachedSceneryRevision = INDEX_NONE;
     CachedTrainRevision = INDEX_NONE;
     CachedDynamicRevision = INDEX_NONE;
+    LastEnvironmentAppliedSceneryRevision = INDEX_NONE;
+    LastRouteBrightnessAppliedTrainRevision = INDEX_NONE;
+    LastSnapshotWaitDiagnosticSeconds = 0.0;
 
     bPreparedTextureWaitCacheValid = false;
     PreparedRequiredTextureIds.Reset();
@@ -2127,6 +2135,53 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         Snapshot = Root;
     }
 
+    // Apply time-sensitive environment state immediately after JSON parsing,
+    // before geometry or texture readiness can hold this snapshot for many frames.
+    if (!bTrainSnapshot && !bDynamicSnapshot &&
+        LastEnvironmentAppliedSceneryRevision != CurrentRevision)
+    {
+        TSharedPtr<FJsonObject> Environment = GetObjectField(Root, TEXT("environment"));
+        if (!Environment.IsValid())
+        {
+            Environment = GetObjectField(Snapshot, TEXT("environment"));
+        }
+        if (Environment.IsValid())
+        {
+            ApplyEnvironment(Environment);
+            LastEnvironmentAppliedSceneryRevision = CurrentRevision;
+        }
+    }
+
+    if (bTrainSnapshot &&
+        LastRouteBrightnessAppliedTrainRevision != CurrentRevision)
+    {
+        double EarlyBrightness = 1.0;
+        const bool bHasBrightness =
+            Snapshot->TryGetNumberField(TEXT("routeBrightness"), EarlyBrightness) ||
+            Root->TryGetNumberField(TEXT("routeBrightness"), EarlyBrightness);
+        if (bHasBrightness)
+        {
+            RouteBrightness = FMath::Clamp(
+                static_cast<float>(EarlyBrightness), 0.0f, 1.0f);
+            LastRouteBrightnessAppliedTrainRevision = CurrentRevision;
+        }
+    }
+
+    // Track.AmbientLight at the camera, refreshed with every train snapshot.
+    const TArray<TSharedPtr<FJsonValue>>* CameraAmbient = nullptr;
+    if (bTrainSnapshot && IsValid(RouteAmbientLight) &&
+        Snapshot->TryGetArrayField(TEXT("cameraAmbient"), CameraAmbient) && CameraAmbient->Num() == 4)
+    {
+        if (USkyLightComponent* SkyLight = RouteAmbientLight->GetLightComponent())
+        {
+            SkyLight->SetLightColor(FLinearColor(FColor(
+                static_cast<uint8>((*CameraAmbient)[0]->AsNumber()),
+                static_cast<uint8>((*CameraAmbient)[1]->AsNumber()),
+                static_cast<uint8>((*CameraAmbient)[2]->AsNumber()))));
+            SkyLight->SetIntensity(static_cast<float>((*CameraAmbient)[3]->AsNumber() / 100.0));
+        }
+    }
+
     const TArray<TSharedPtr<FJsonValue>>* MeshArray =
         GetArrayField(Snapshot, TEXT("meshDefinitions"));
     if (!MeshArray)
@@ -2219,11 +2274,22 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
         if (MissingCachedTextureCount > 0)
         {
-            UE_LOG(
-                LogTemp,
-                Display,
-                TEXT("[OpenBVE Textures] Waiting for %d cached current-snapshot textures."),
-                MissingCachedTextureCount);
+            const double WaitNow = FPlatformTime::Seconds();
+            if (WaitNow - LastSnapshotWaitDiagnosticSeconds >= 5.0)
+            {
+                UE_LOG(
+                    LogTemp,
+                    Warning,
+                    TEXT("[OpenBVE Snapshot Wait] Type=%s | Revision=%d | Instances=%d | RequiredTextures=%d | MissingTextures=%d | CachedMeshes=%d | JSONChars=%d"),
+                    bTrainSnapshot ? TEXT("TRAIN") : (bDynamicSnapshot ? TEXT("DYNAMIC") : TEXT("SCENERY")),
+                    CurrentRevision,
+                    InstanceArray->Num(),
+                    PreparedRequiredTextureIds.Num(),
+                    MissingCachedTextureCount,
+                    CachedMeshDefinitions.Num(),
+                    CachedSnapshotJsonLength);
+                LastSnapshotWaitDiagnosticSeconds = WaitNow;
+            }
             return;
         }
 
@@ -2933,6 +2999,21 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         if (!MeshPtr || !MeshPtr->IsValid())
         {
             ++DebugMissingMesh;
+            const int32 MissingMeshId = static_cast<int32>(MeshIdNumber);
+            if (!LoggedMissingMeshIds.Contains(MissingMeshId) &&
+                LoggedMissingMeshIds.Num() < 100)
+            {
+                LoggedMissingMeshIds.Add(MissingMeshId);
+                UE_LOG(
+                    LogTemp,
+                    Warning,
+                    TEXT("[OpenBVE Import Missing Mesh] Type=%s | Revision=%d | Instance=%d | Mesh=%d | CachedMeshCount=%d"),
+                    bTrainSnapshot ? TEXT("TRAIN") : (bDynamicSnapshot ? TEXT("DYNAMIC") : TEXT("SCENERY")),
+                    SnapshotRevision,
+                    InstanceId,
+                    MissingMeshId,
+                    MeshesById.Num());
+            }
             continue;
         }
         const TSharedPtr<FJsonObject> Mesh = *MeshPtr;
@@ -4327,18 +4408,6 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         }
     }
 
-    double Brightness = 1.0;
-    if (bTrainSnapshot && Snapshot->TryGetNumberField(TEXT("routeBrightness"), Brightness))
-    {
-        RouteBrightness = FMath::Clamp(static_cast<float>(Brightness), 0.0f, 1.0f);
-    }
-
-    const TSharedPtr<FJsonObject>* Environment = nullptr;
-    if (Snapshot->TryGetObjectField(TEXT("environment"), Environment))
-    {
-        ApplyEnvironment(*Environment);
-    }
-
     // Unchanged parts are left out of instances; they are still alive if listed here.
     const TArray<TSharedPtr<FJsonValue>>* ActiveIds = nullptr;
     if (Snapshot->TryGetArrayField(TEXT("activeInstanceIds"), ActiveIds))
@@ -4513,6 +4582,23 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             DebugCreatedComponent,
             ImportedTrainComponents.Num()
         );
+    }
+    else if (!bDynamicSnapshot)
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[OpenBVE Scenery Import Trace] Revision=%d | SnapshotInstances=%d | ActiveIds=%d | MeshDefinitionsInSnapshot=%d | CachedMeshes=%d | MissingMesh=%d | MissingPosition=%d | Existing=%d | Created=%d | TotalComponents=%d"),
+            SnapshotRevision,
+            InstanceArray ? InstanceArray->Num() : -1,
+            SnapshotInstanceIds.Num(),
+            MeshArray ? MeshArray->Num() : -1,
+            MeshesById.Num(),
+            DebugMissingMesh,
+            DebugMissingPosition,
+            DebugExistingComponent,
+            DebugCreatedComponent,
+            ImportedComponentsByInstanceId.Num());
     }
 
     UE_LOG(LogTemp, Display,

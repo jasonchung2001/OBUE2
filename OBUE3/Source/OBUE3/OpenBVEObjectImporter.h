@@ -88,6 +88,12 @@ public:
         meta = (ClampMin = "0.1", ClampMax = "3.0"))
     float BackgroundBrightnessExponent = 0.4f;
 
+    // Allows daytime backgrounds to exceed their original texture brightness
+    // without changing the minimum brightness used at night.
+    UPROPERTY(EditAnywhere, Category = "OpenBVE|Background",
+        meta = (ClampMin = "1.0", ClampMax = "20.0"))
+    float BackgroundBrightnessMultiplier = 10.0f;
+
 protected:
     virtual void BeginPlay() override;
 
@@ -96,6 +102,12 @@ private:
     int32 LastProcessedSnapshotRevision = INDEX_NONE;
     int32 LastProcessedTrainSnapshotRevision = INDEX_NONE;
     int32 LastProcessedDynamicSnapshotRevision = INDEX_NONE;
+
+    // Revision guards and rate limiter used by the early environment/brightness
+    // application and snapshot texture-wait diagnostics in OpenBVEObjectImporter.cpp.
+    int32 LastEnvironmentAppliedSceneryRevision = INDEX_NONE;
+    int32 LastRouteBrightnessAppliedTrainRevision = INDEX_NONE;
+    double LastSnapshotWaitDiagnosticSeconds = 0.0;
     // Sequential snapshot processing.
     bool bSnapshotProcessingActive = false;
     bool bActiveSnapshotIsTrain = false;
@@ -116,6 +128,8 @@ private:
     TSharedPtr<FJsonObject> CachedTrainRoot;
     TSharedPtr<FJsonObject> CachedDynamicRoot;
     TMap<int32, TSharedPtr<FJsonObject>> CachedMeshDefinitions;
+    // Avoid repeating the same missing-definition warning on every dynamic snapshot.
+    TSet<int32> LoggedMissingMeshIds;
     FString CachedSessionId;
 
     // Reuse required-texture discovery while a snapshot waits for texture decoding.
