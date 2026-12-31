@@ -1505,6 +1505,54 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
         }
     }
 
+    // A successful CPU decode is not sufficient for snapshot readiness. If
+    // transient UTexture2D creation failed, retry from retained RGBA data
+    // without requesting and decoding the same texture from OpenBVE again.
+    // Retry at most one texture per frame, with a two-second per-ID interval.
+    {
+        const double RetryNowSeconds = FPlatformTime::Seconds();
+        for (const TPair<FString, FOpenBVETexturePixels>& DecodedPair : DecodedTextures)
+        {
+            const FString& TextureId = DecodedPair.Key;
+            TObjectPtr<UTexture2D>* ExistingTexture = CreatedTextures.Find(TextureId);
+            if (ExistingTexture && IsValid(ExistingTexture->Get()))
+            {
+                TextureCreateRetryLastAttemptSeconds.Remove(TextureId);
+                continue;
+            }
+
+            double* LastAttemptSeconds =
+                TextureCreateRetryLastAttemptSeconds.Find(TextureId);
+            if (LastAttemptSeconds &&
+                RetryNowSeconds - *LastAttemptSeconds < 2.0)
+            {
+                continue;
+            }
+
+            TextureCreateRetryLastAttemptSeconds.Add(TextureId, RetryNowSeconds);
+            UTexture2D* RetriedTexture =
+                CreateTextureFromPixels(TextureId, DecodedPair.Value);
+            if (IsValid(RetriedTexture))
+            {
+                UE_LOG(
+                    LogTemp,
+                    Warning,
+                    TEXT("[OpenBVE Textures] Recovered Unreal texture creation from cached pixels: %s"),
+                    *TextureId);
+                TextureCreateRetryLastAttemptSeconds.Remove(TextureId);
+            }
+            else
+            {
+                UE_LOG(
+                    LogTemp,
+                    Warning,
+                    TEXT("[OpenBVE Textures] Unreal texture creation still pending; will retry from cached pixels: %s"),
+                    *TextureId);
+            }
+            break;
+        }
+    }
+
     const double TextureProcessingMs =
         (FPlatformTime::Seconds() - TextureProcessingStartSeconds) * 1000.0;
 
@@ -1526,11 +1574,16 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
         {
             for (const FString& RequiredTextureId : PreparedRequiredTextureIds)
             {
+                const TObjectPtr<UTexture2D>* CreatedTexture =
+                    CreatedTextures.Find(RequiredTextureId);
+                const bool bTextureCreated =
+                    CreatedTexture && IsValid(CreatedTexture->Get());
+
                 if (!DecodedTextures.Contains(RequiredTextureId))
                 {
                     ++SnapshotTexturesMissingDecode;
                 }
-                else if (!CreatedTextures.Contains(RequiredTextureId))
+                if (!bTextureCreated)
                 {
                     ++SnapshotTexturesAwaitingCreate;
                 }
@@ -2623,7 +2676,13 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         // selected and the visible geometry can be imported promptly.
         for (const FString& TextureId : RequiredTextureIds)
         {
-            if (!DecodedTextures.Contains(TextureId) &&
+            const TObjectPtr<UTexture2D>* CreatedTexture =
+                CreatedTextures.Find(TextureId);
+            const bool bTextureCreated =
+                CreatedTexture && IsValid(CreatedTexture->Get());
+
+            if (!bTextureCreated &&
+                !DecodedTextures.Contains(TextureId) &&
                 !FailedTextureIds.Contains(TextureId))
             {
                 RequestTextureWithRecovery(TextureId);
@@ -2642,16 +2701,21 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
     for (const FString& TextureId : RequiredTextureIds)
     {
-        if (!DecodedTextures.Contains(TextureId) &&
-            !FailedTextureIds.Contains(TextureId))
+        const TObjectPtr<UTexture2D>* CreatedTexture =
+            CreatedTextures.Find(TextureId);
+        const bool bTextureCreated =
+            CreatedTexture && IsValid(CreatedTexture->Get());
+
+        if (!bTextureCreated && !FailedTextureIds.Contains(TextureId))
         {
             if (MissingRequiredTextureCount < 10)
             {
                 UE_LOG(
                     LogTemp,
                     Warning,
-                    TEXT("[OpenBVE Textures] Still waiting for required texture: %s"),
-                    *TextureId);
+                    TEXT("[OpenBVE Textures] Waiting for Unreal texture creation: %s | Decoded=%d"),
+                    *TextureId,
+                    DecodedTextures.Contains(TextureId) ? 1 : 0);
             }
 
             ++MissingRequiredTextureCount;
