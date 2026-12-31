@@ -1576,6 +1576,22 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
                 ActiveSnapshotJson = MoveTemp(IpcActor->CabObjectSnapshotJson);
                 UE_LOG(LogTemp, Display, TEXT("[OpenBVE Cab Objects] Started snapshot revision %d | JSON=%d characters."), ActiveSnapshotRevision, ActiveSnapshotJson.IsValid() ? ActiveSnapshotJson->Len() : 0);
             }
+            else if (IpcActor->DynamicObjectSnapshotReceived &&
+                IpcActor->DynamicObjectSnapshotRevision != LastProcessedDynamicSnapshotRevision &&
+                IpcActor->DynamicObjectSnapshotJson.IsValid() &&
+                !IpcActor->DynamicObjectSnapshotJson->IsEmpty())
+            {
+                bSnapshotProcessingActive = true;
+                bActiveSnapshotIsTrain = false;
+                bActiveSnapshotIsDynamic = true;
+                ActiveSnapshotRevision = IpcActor->DynamicObjectSnapshotRevision;
+                ActiveSnapshotJson = MoveTemp(IpcActor->DynamicObjectSnapshotJson);
+
+                UE_LOG(LogTemp, Display,
+                    TEXT("[OpenBVE Dynamic Objects] Started snapshot revision %d | JSON=%d characters."),
+                    ActiveSnapshotRevision,
+                    ActiveSnapshotJson.IsValid() ? ActiveSnapshotJson->Len() : 0);
+            }
             else if (IpcActor->TrainObjectSnapshotReceived &&
                 IpcActor->TrainObjectSnapshotRevision != LastProcessedTrainSnapshotRevision &&
                 IpcActor->TrainObjectSnapshotJson.IsValid() && !IpcActor->TrainObjectSnapshotJson->IsEmpty())
@@ -1591,22 +1607,6 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
                     TEXT("[OpenBVE Train Snapshot Activated] Revision=%d | JSONValid=%s | JSONLength=%d"),
                     ActiveSnapshotRevision,
                     ActiveSnapshotJson.IsValid() ? TEXT("true") : TEXT("false"),
-                    ActiveSnapshotJson.IsValid() ? ActiveSnapshotJson->Len() : 0);
-            }
-            else if (IpcActor->DynamicObjectSnapshotReceived &&
-                IpcActor->DynamicObjectSnapshotRevision != LastProcessedDynamicSnapshotRevision &&
-                IpcActor->DynamicObjectSnapshotJson.IsValid() &&
-                !IpcActor->DynamicObjectSnapshotJson->IsEmpty())
-            {
-                bSnapshotProcessingActive = true;
-                bActiveSnapshotIsTrain = false;
-                bActiveSnapshotIsDynamic = true;
-                ActiveSnapshotRevision = IpcActor->DynamicObjectSnapshotRevision;
-                ActiveSnapshotJson = MoveTemp(IpcActor->DynamicObjectSnapshotJson);
-
-                UE_LOG(LogTemp, Display,
-                    TEXT("[OpenBVE Dynamic Objects] Started snapshot revision %d | JSON=%d characters."),
-                    ActiveSnapshotRevision,
                     ActiveSnapshotJson.IsValid() ? ActiveSnapshotJson->Len() : 0);
             }
         }
