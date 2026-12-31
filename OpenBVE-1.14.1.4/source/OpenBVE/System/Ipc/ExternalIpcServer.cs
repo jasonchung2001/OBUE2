@@ -215,11 +215,28 @@ namespace OpenBve
 
 		private static int NextMeshId = 0;
 
-		// Set true ONLY if the Unreal client keeps mesh definitions cached by meshId.
-		private static readonly bool SendMeshDefinitionsOnce = true;
-		private static readonly HashSet<int> SentMeshIds = new HashSet<int>();
+		// Static mesh definitions are periodically resent because the server cannot
+		// know whether a large snapshot response reached Unreal successfully.
+		private static readonly Dictionary<int, int> SentStaticMeshDefinitionTicks =
+			new Dictionary<int, int>();
+		private const int StaticMeshDefinitionResendMilliseconds = 10000;
+
+		private static bool ShouldSendStaticMeshDefinition(int meshId)
+		{
+			int now = Environment.TickCount;
+			if (SentStaticMeshDefinitionTicks.TryGetValue(meshId, out int lastSent) &&
+				unchecked(now - lastSent) < StaticMeshDefinitionResendMilliseconds)
+			{
+				return false;
+			}
+
+			SentStaticMeshDefinitionTicks[meshId] = now;
+			return true;
+		}
 		// The Unreal importer caches definitions, so train meshes are sent once per connection.
 		private static readonly HashSet<int> SentTrainMeshIds = new HashSet<int>();
+
+		private static readonly HashSet<int> SentMeshIds = new HashSet<int>();
 
 		// Dynamic scenery instances keep stable IDs across successive snapshots.
 		private static readonly Dictionary<ObjectState, int> StaticInstanceIds =
@@ -232,7 +249,22 @@ namespace OpenBve
 			new Dictionary<ObjectState, int>();
 		private static int NextTrainInstanceId = 0;
 		// Cab parts with no animation, and the day/night blend they were last sent with.
-		private static readonly HashSet<int> SentDynamicMeshIds = new HashSet<int>();
+		// Dynamic definitions are retried because a snapshot can be lost or a channel can reconnect.
+		private static readonly Dictionary<int, int> SentDynamicMeshDefinitionTicks =
+			new Dictionary<int, int>();
+
+		private static bool ShouldSendDynamicMeshDefinition(int meshId)
+		{
+			int now = Environment.TickCount;
+			if (SentDynamicMeshDefinitionTicks.TryGetValue(meshId, out int lastSent) &&
+				unchecked(now - lastSent) < StaticMeshDefinitionResendMilliseconds)
+			{
+				return false;
+			}
+
+			SentDynamicMeshDefinitionTicks[meshId] = now;
+			return true;
+		}
 		private static readonly HashSet<ObjectState> StaticCabObjects = new HashSet<ObjectState>();
 		private static readonly Dictionary<ObjectState, int> SentStaticCab = new Dictionary<ObjectState, int>();
 
@@ -466,6 +498,10 @@ namespace OpenBve
 			/// <summary>Route .Brightness at the camera, 0 to 1; train snapshots only.</summary>
 			[DataMember(Name = "routeBrightness", EmitDefaultValue = true)]
 			public double? RouteBrightness { get; set; }
+
+			/// <summary>Red, green, blue, intensity at the camera; train snapshots only.</summary>
+			[DataMember(Name = "cameraAmbient", EmitDefaultValue = false)]
+			public double[] CameraAmbient { get; set; }
 
 			[DataMember(Name = "carTransforms", EmitDefaultValue = false)]
 			public double[] CarTransforms { get; set; }
@@ -1117,11 +1153,13 @@ namespace OpenBve
 
 					// A new host connection has no cached meshes yet.
 					SentMeshIds.Clear();
+
+					SentStaticMeshDefinitionTicks.Clear();
 					SentTrainMeshIds.Clear();
 					SentStaticCab.Clear();
 					SentDynamic.Clear();
 					SentStatic.Clear();
-					SentDynamicMeshIds.Clear();
+					SentDynamicMeshDefinitionTicks.Clear();
 
 					using (StreamReader reader =
 						new StreamReader(pipe, Encoding.UTF8, false, 1024, true))
@@ -1394,7 +1432,7 @@ namespace OpenBve
 					resetDynamicChannel = false;
 					SentDynamic.Clear();
 					SentStatic.Clear();
-					SentDynamicMeshIds.Clear();
+					SentDynamicMeshDefinitionTicks.Clear();
 				}
 
 				// Which car of which other train each animated part belongs to.
@@ -1479,6 +1517,7 @@ namespace OpenBve
 				StaticObjectSnapshot snapshot =
 					BuildObjectSnapshot(objects, false, interiorObjects, TrainInstanceIds);
 				snapshot.RouteBrightness = routeBrightness;
+				snapshot.CameraAmbient = CurrentAmbientLight();
 
 				// Forget parts that have gone (e.g. a view change), so they are sent again on return.
 				var live = new HashSet<ObjectState>(objects);
@@ -1878,6 +1917,20 @@ namespace OpenBve
 			return brightness / 255.0;
 		}
 
+		// Route.AmbientLight, overridden along the track by Track.AmbientLight.
+		private static double[] CurrentAmbientLight()
+		{
+			var route = Program.CurrentRoute;
+			var renderer = Program.Renderer;
+			if (route == null || renderer?.CameraTrackFollower == null)
+			{
+				return null;
+			}
+
+			return route.Atmosphere.GetAmbientLight(
+				renderer.CameraTrackFollower.TrackPosition + renderer.Camera.Alignment.Position.Z);
+		}
+
 		private static EnvironmentData BuildEnvironment()
 		{
 			var route = Program.CurrentRoute;
@@ -1889,19 +1942,14 @@ namespace OpenBve
 			var light = route.Atmosphere.LightPosition;
 			var color = route.Atmosphere.DiffuseLightColor;
 
-			var Ambientcolor = route.Atmosphere.AmbientLightColor;
-			var AmbientIntensity = route.Atmosphere.AmbientLightIntensity;
+			// The same value as the train snapshot, so the two never disagree.
+			var ambient = CurrentAmbientLight() ?? route.Atmosphere.GetAmbientLight(0.0);
 			var data = new EnvironmentData
 			{
 				LightDirection = new double[] { light.X, light.Y, light.Z },
 				LightColor = new int[] { color.R, color.G, color.B },
-				AmbientLightColor = new int[]
-				{
-					Ambientcolor.R,
-					Ambientcolor.G,
-					Ambientcolor.B,
-				},
-				AmbientLightIntensity = AmbientIntensity
+				AmbientLightColor = new int[] { (int)ambient[0], (int)ambient[1], (int)ambient[2] },
+				AmbientLightIntensity = ambient[3]
 			};
 
 			// Image backgrounds only; 3D background objects are not exported.
@@ -2709,11 +2757,11 @@ namespace OpenBve
 					result.ActiveInstanceIds.Add(currentInstanceId);
 					LiveStatic.Add(state);
 
-					// Value: day/night blend and when sent. Resent after 1-2 minutes as a safeguard.
+					// Retry visible instances periodically because a failed pipe write happens after this state is marked sent.
 					int blend = (int)state.DaytimeNighttimeBlend;
 					int now = Environment.TickCount;
 					if (SentStatic.TryGetValue(state, out var sent) && sent.Key == blend &&
-						unchecked(now - sent.Value) < 60000 + currentInstanceId % 60 * 1000)
+						unchecked(now - sent.Value) < 10000 + currentInstanceId % 50 * 100)
 					{
 						continue;
 					}
@@ -2735,8 +2783,8 @@ int meshId;
 					(ReferenceEquals(stableInstanceIds, TrainInstanceIds)
 						? SentTrainMeshIds.Add(meshId)
 						: ReferenceEquals(stableInstanceIds, DynamicInstanceIds)
-						? SentDynamicMeshIds.Add(meshId)
-						: !SendMeshDefinitionsOnce || SentMeshIds.Add(meshId)))
+						? ShouldSendDynamicMeshDefinition(meshId)
+						: ShouldSendStaticMeshDefinition(meshId)))
 				{
 					var mesh = prototype.Mesh;
 	var meshData = new StaticMeshData
@@ -2894,11 +2942,13 @@ IsInterior =
 			TrainInstanceIds.Clear();
 			NextTrainInstanceId = 0;
 			SentMeshIds.Clear();
+
+			SentStaticMeshDefinitionTicks.Clear();
 					SentTrainMeshIds.Clear();
 					SentStaticCab.Clear();
 					SentDynamic.Clear();
 					SentStatic.Clear();
-					SentDynamicMeshIds.Clear();
+					SentDynamicMeshDefinitionTicks.Clear();
 		}
 
 		private static T Deserialize<T>(string json)
