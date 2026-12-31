@@ -247,7 +247,22 @@ namespace OpenBve
 			new Dictionary<ObjectState, int>();
 		private static int NextTrainInstanceId = 0;
 		// Cab parts with no animation, and the day/night blend they were last sent with.
-		private static readonly HashSet<int> SentDynamicMeshIds = new HashSet<int>();
+		// Dynamic definitions are retried because a snapshot can be lost or a channel can reconnect.
+		private static readonly Dictionary<int, int> SentDynamicMeshDefinitionTicks =
+			new Dictionary<int, int>();
+
+		private static bool ShouldSendDynamicMeshDefinition(int meshId)
+		{
+			int now = Environment.TickCount;
+			if (SentDynamicMeshDefinitionTicks.TryGetValue(meshId, out int lastSent) &&
+				unchecked(now - lastSent) < StaticMeshDefinitionResendMilliseconds)
+			{
+				return false;
+			}
+
+			SentDynamicMeshDefinitionTicks[meshId] = now;
+			return true;
+		}
 		private static readonly HashSet<ObjectState> StaticCabObjects = new HashSet<ObjectState>();
 		private static readonly Dictionary<ObjectState, int> SentStaticCab = new Dictionary<ObjectState, int>();
 
@@ -1138,7 +1153,7 @@ namespace OpenBve
 					SentStaticCab.Clear();
 					SentDynamic.Clear();
 					SentStatic.Clear();
-					SentDynamicMeshIds.Clear();
+					SentDynamicMeshDefinitionTicks.Clear();
 
 					using (StreamReader reader =
 						new StreamReader(pipe, Encoding.UTF8, false, 1024, true))
@@ -1411,7 +1426,7 @@ namespace OpenBve
 					resetDynamicChannel = false;
 					SentDynamic.Clear();
 					SentStatic.Clear();
-					SentDynamicMeshIds.Clear();
+					SentDynamicMeshDefinitionTicks.Clear();
 				}
 
 				// Which car of which other train each animated part belongs to.
@@ -2752,7 +2767,7 @@ int meshId;
 					(ReferenceEquals(stableInstanceIds, TrainInstanceIds)
 						? SentTrainMeshIds.Add(meshId)
 						: ReferenceEquals(stableInstanceIds, DynamicInstanceIds)
-						? SentDynamicMeshIds.Add(meshId)
+						? ShouldSendDynamicMeshDefinition(meshId)
 						: ShouldSendStaticMeshDefinition(meshId)))
 				{
 					var mesh = prototype.Mesh;
@@ -2917,7 +2932,7 @@ IsInterior =
 					SentStaticCab.Clear();
 					SentDynamic.Clear();
 					SentStatic.Clear();
-					SentDynamicMeshIds.Clear();
+					SentDynamicMeshDefinitionTicks.Clear();
 		}
 
 		private static T Deserialize<T>(string json)
