@@ -253,6 +253,8 @@ private:
     // Texture request lifecycle: requests are retried if no response arrives,
     // and permanently failed IDs are allowed to import without their texture.
     TMap<FString, double> TextureRequestLastSentSeconds;
+    // Retry transient UTexture2D creation failures from already-decoded pixel data.
+    TMap<FString, double> TextureCreateRetryLastAttemptSeconds;
     TMap<FString, int32> TextureRequestAttempts;
     TSet<FString> TextureRequestsRequirePixels;
     TSet<FString> FallbackTextureRequestedIds;
