@@ -347,7 +347,17 @@ namespace OpenBve {
 						
 						Program.CurrentHost.Plugins[i].Train.LoadTrain(CurrentTrainEncoding, CurrentTrainFolder, ref currentTrain, ref Interface.CurrentControls);
 						LoadedTrain++;
+
+						if (currentTrain is TrainBase loadedTrain &&
+	loadedTrain.IsPlayerTrain)
+						{
+							HeadlightConfigLoader.Load(
+								loadedTrain,
+								loadedTrain.TrainFolder,
+								Program.CurrentHost);
+						}
 						break;
+
 					}
 				}
 				Program.Renderer.UpdateViewingDistances(Program.CurrentRoute.CurrentBackground.BackgroundImageDistance);

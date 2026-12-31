@@ -87,44 +87,9 @@ namespace OpenBve.Graphics
 			Touch.UpdateViewport();
 		}
 		
-		internal void RenderScene(double TimeElapsed, double RealTimeElapsed)
+		/// <summary>The per-frame updates that used to happen only while drawing.</summary>
+		private void UpdateSceneState()
 		{
-			ReleaseResources();
-			// initialize
-			ResetOpenGlState();
-
-			if (OptionWireFrame)
-			{
-				if (Program.CurrentRoute.CurrentFog.Start < Program.CurrentRoute.CurrentFog.End)
-				{
-					const float fogDistance = 600.0f;
-					float n = (fogDistance - Program.CurrentRoute.CurrentFog.Start) / (Program.CurrentRoute.CurrentFog.End - Program.CurrentRoute.CurrentFog.Start);
-					float cr = n * inv255 * Program.CurrentRoute.CurrentFog.Color.R;
-					float cg = n * inv255 * Program.CurrentRoute.CurrentFog.Color.G;
-					float cb = n * inv255 * Program.CurrentRoute.CurrentFog.Color.B;
-					GL.ClearColor(cr, cg, cb, 1.0f);
-				}
-				else
-				{
-					GL.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-				}
-			}
-			else
-			{
-				GL.ClearColor(Interface.CurrentOptions.ClearColor.R * inv255, Interface.CurrentOptions.ClearColor.G * inv255, Interface.CurrentOptions.ClearColor.B * inv255, 1.0f);
-			}
-
-			GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
-
-			// With Unreal drawing the scene, confine OpenBVE's own 3D pass to one pixel.
-			// It still runs, so textures are loaded for export exactly as before.
-			bool external = ExternalRenderer.Active && CurrentInterface != InterfaceType.GLMainMenu;
-			if (external)
-			{
-				GL.Enable(EnableCap.ScissorTest);
-				GL.Scissor(0, 0, 1, 1);
-			}
-			
 			// set up camera and lighting early for shadows
 			CurrentViewMatrix = Matrix4D.LookAt(Vector3.Zero, new Vector3(Camera.AbsoluteDirection.X, Camera.AbsoluteDirection.Y, -Camera.AbsoluteDirection.Z), new Vector3(Camera.AbsoluteUp.X, Camera.AbsoluteUp.Y, -Camera.AbsoluteUp.Z));
 			TransformedLightPosition = new Vector3(Lighting.OptionLightPosition.X, Lighting.OptionLightPosition.Y, -Lighting.OptionLightPosition.Z);
@@ -132,8 +97,7 @@ namespace OpenBve.Graphics
 
 			UpdateViewport(ViewportChangeMode.ChangeToScenery);
 
-			PerformCSMShadowPass();
-
+				
             if (Lighting.ShouldInitialize)
 			{
 				Lighting.Initialize();
@@ -167,227 +131,122 @@ namespace OpenBve.Graphics
 			{
 				Program.CurrentRoute.CurrentFog = Program.CurrentRoute.PreviousFog;
 			}
+		}
 
-			DefaultShader.Activate();
-			BindCSMToDefaultShader();
-
-            // render background
-            // n.b. must disable shadows
-            GL.Disable(EnableCap.DepthTest);
-			DefaultShader.SetShadowEnabled(false);
-			Program.CurrentRoute.UpdateBackground(TimeElapsed, Program.Renderer.CurrentInterface != InterfaceType.Normal);
-			DefaultShader.SetShadowEnabled(ShadowsEnabled);
-
-
-			// fog
-			float aa = Program.CurrentRoute.CurrentFog.Start;
-			float bb = Program.CurrentRoute.CurrentFog.End;
-
-			if (aa < bb & aa < Program.CurrentRoute.CurrentBackground.BackgroundImageDistance)
-			{
-				Fog.Enabled = true;
-				Fog.Start = aa;
-				Fog.End = bb;
-				Fog.Color = Program.CurrentRoute.CurrentFog.Color;
-				Fog.Density = Program.CurrentRoute.CurrentFog.Density;
-				Fog.IsLinear = Program.CurrentRoute.CurrentFog.IsLinear;
-				Fog.Set();
-			}
-			else
-			{
-				Fog.Enabled = false;
-			}
-
-            // world layer
-            // opaque face
-            //Setup the shader for rendering the scene
-            if (OptionLighting)
-            {
-	            DefaultShader.SetIsLight(true);
-	            DefaultShader.SetLightPosition(TransformedLightPosition);
-	            DefaultShader.SetLightAmbient(Lighting.OptionAmbientColor);
-	            DefaultShader.SetLightDiffuse(Lighting.OptionDiffuseColor);
-	            DefaultShader.SetLightSpecular(Lighting.OptionSpecularColor);
-	            DefaultShader.SetLightModel(Lighting.LightModel);
-            }
-            Fog.Set();
-            DefaultShader.SetTexture(0);
-            DefaultShader.SetCurrentProjectionMatrix(CurrentProjectionMatrix);
-
-            ResetOpenGlState();
-			List<FaceState> opaqueFaces, alphaFaces, overlayOpaqueFaces, overlayAlphaFaces;
-			lock (VisibleObjects.LockObject)
-			{
-				opaqueFaces = VisibleObjects.OpaqueFaces.ToList();
-				alphaFaces = VisibleObjects.GetSortedPolygons();
-				overlayOpaqueFaces = VisibleObjects.OverlayOpaqueFaces.ToList();
-				overlayAlphaFaces = VisibleObjects.GetSortedPolygons(true);
-			}
-
-			foreach (FaceState face in opaqueFaces)
-			{
-				face.Draw();
-			}
-
-			// alpha face
+		internal void RenderScene(double TimeElapsed, double RealTimeElapsed)
+		{
+			ReleaseResources();
+			// initialize
 			ResetOpenGlState();
-			
-			if (Interface.CurrentOptions.TransparencyMode == TransparencyMode.Performance)
-			{
-				SetBlendFunc();
-				SetAlphaFunc(AlphaFunction.Greater, 0.0f);
-				GL.DepthMask(false);
 
-				foreach (FaceState face in alphaFaces)
+			if (OptionWireFrame)
+			{
+				if (Program.CurrentRoute.CurrentFog.Start < Program.CurrentRoute.CurrentFog.End)
 				{
-					face.Draw();
+					const float fogDistance = 600.0f;
+					float n = (fogDistance - Program.CurrentRoute.CurrentFog.Start) / (Program.CurrentRoute.CurrentFog.End - Program.CurrentRoute.CurrentFog.Start);
+					float cr = n * inv255 * Program.CurrentRoute.CurrentFog.Color.R;
+					float cg = n * inv255 * Program.CurrentRoute.CurrentFog.Color.G;
+					float cb = n * inv255 * Program.CurrentRoute.CurrentFog.Color.B;
+					GL.ClearColor(cr, cg, cb, 1.0f);
+				}
+				else
+				{
+					GL.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
 				}
 			}
 			else
 			{
-				UnsetBlendFunc();
-				SetAlphaFunc(AlphaFunction.Equal, 1.0f);
-				GL.DepthMask(true);
-
-				foreach (FaceState face in alphaFaces)
-				{
-					if (face.Object.Prototype.Mesh.Materials[face.Face.Material].BlendMode == MeshMaterialBlendMode.Normal && face.Object.Prototype.Mesh.Materials[face.Face.Material].GlowAttenuationData == 0)
-					{
-						if (face.Object.Prototype.Mesh.Materials[face.Face.Material].Color.A == 255)
-						{
-							face.Draw();
-						}
-					}
-				}
-
-				SetBlendFunc();
-				SetAlphaFunc(AlphaFunction.Less, 1.0f);
-				GL.DepthMask(false);
-				bool additive = false;
-
-				foreach (FaceState face in alphaFaces)
-				{
-					if (face.Object.Prototype.Mesh.Materials[face.Face.Material].BlendMode == MeshMaterialBlendMode.Additive)
-					{
-						if (!additive)
-						{
-							UnsetAlphaFunc();
-							additive = true;
-						}
-					}
-					else
-					{
-						if (additive)
-						{
-							SetAlphaFunc();
-							additive = false;
-						}
-					}
-					face.Draw();
-				}
+				GL.ClearColor(Interface.CurrentOptions.ClearColor.R * inv255, Interface.CurrentOptions.ClearColor.G * inv255, Interface.CurrentOptions.ClearColor.B * inv255, 1.0f);
 			}
 
-			// motion blur
-			ResetOpenGlState();
-			SetAlphaFunc(AlphaFunction.Greater, 0.0f);
-			GL.Disable(EnableCap.DepthTest);
-			GL.DepthMask(false);
-			OptionLighting = false;
+			GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
 
-			if (Interface.CurrentOptions.MotionBlur != MotionBlurMode.None)
+			bool external = Headless;
+			// Camera matrices, lighting and fog are needed whoever draws the scene.
+			UpdateSceneState();
+
+			if (external)
 			{
-				DefaultShader.Deactivate();
-                MotionBlur.RenderFullscreen(Interface.CurrentOptions.MotionBlur, FrameRate, Math.Abs(Camera.CurrentSpeed));
+				// Advances background changes; drawing is skipped when headless.
+				Program.CurrentRoute.UpdateBackground(TimeElapsed, CurrentInterface != InterfaceType.Normal);
 			}
 
-			// particle sources
-			SetBlendFunc();
-			SetAlphaFunc(AlphaFunction.Greater, 0.0f);
-			if(CurrentInterface != InterfaceType.GLMainMenu)
+			if (!external)
 			{
-				foreach (TrainBase train in Program.TrainManager.Trains)
+				PerformCSMShadowPass();
+
+				DefaultShader.Activate();
+				BindCSMToDefaultShader();
+	
+	            // render background
+	            // n.b. must disable shadows
+	            GL.Disable(EnableCap.DepthTest);
+				DefaultShader.SetShadowEnabled(false);
+				Program.CurrentRoute.UpdateBackground(TimeElapsed, Program.Renderer.CurrentInterface != InterfaceType.Normal);
+				DefaultShader.SetShadowEnabled(ShadowsEnabled);
+	
+	
+				// fog
+				float aa = Program.CurrentRoute.CurrentFog.Start;
+				float bb = Program.CurrentRoute.CurrentFog.End;
+	
+				if (aa < bb & aa < Program.CurrentRoute.CurrentBackground.BackgroundImageDistance)
 				{
-					train.UpdateParticleSources(TimeElapsed);
+					Fog.Enabled = true;
+					Fog.Start = aa;
+					Fog.End = bb;
+					Fog.Color = Program.CurrentRoute.CurrentFog.Color;
+					Fog.Density = Program.CurrentRoute.CurrentFog.Density;
+					Fog.IsLinear = Program.CurrentRoute.CurrentFog.IsLinear;
+					Fog.Set();
 				}
-
-				// ReSharper disable once PossibleInvalidCastExceptionInForeachLoop
-				foreach (ScriptedTrain scriptedTrain in Program.TrainManager.TFOs)
+				else
 				{
-					scriptedTrain.UpdateParticleSources(TimeElapsed);
+					Fog.Enabled = false;
 				}
-				
-			}
-
-			if (Interface.CurrentOptions.ShowEvents)
-			{
-				if (Math.Abs(CameraTrackFollower.TrackPosition - events.LastTrackPosition) > 50)
+	
+	            // world layer
+	            // opaque face
+	            //Setup the shader for rendering the scene
+	            if (OptionLighting)
+	            {
+		            DefaultShader.SetIsLight(true);
+		            DefaultShader.SetLightPosition(TransformedLightPosition);
+		            DefaultShader.SetLightAmbient(Lighting.OptionAmbientColor);
+		            DefaultShader.SetLightDiffuse(Lighting.OptionDiffuseColor);
+		            DefaultShader.SetLightSpecular(Lighting.OptionSpecularColor);
+		            DefaultShader.SetLightModel(Lighting.LightModel);
+	            }
+	            Fog.Set();
+	            DefaultShader.SetTexture(0);
+	            DefaultShader.SetCurrentProjectionMatrix(CurrentProjectionMatrix);
+	
+	            ResetOpenGlState();
+				List<FaceState> opaqueFaces, alphaFaces, overlayOpaqueFaces, overlayAlphaFaces;
+				lock (VisibleObjects.LockObject)
 				{
-					events.LastTrackPosition = CameraTrackFollower.TrackPosition;
-					CubesToDraw.Clear();
-					for (int i = 0; i < Program.CurrentRoute.Tracks.Count; i++)
-					{
-						int railIndex = Program.CurrentRoute.Tracks.ElementAt(i).Key;
-						events.FindEvents(railIndex);
-					}
+					opaqueFaces = VisibleObjects.OpaqueFaces.ToList();
+					alphaFaces = VisibleObjects.GetSortedPolygons();
+					overlayOpaqueFaces = VisibleObjects.OverlayOpaqueFaces.ToList();
+					overlayAlphaFaces = VisibleObjects.GetSortedPolygons(true);
 				}
-
-				for (int i = 0; i < CubesToDraw.Count; i++)
-				{
-					Texture T = CubesToDraw.ElementAt(i).Key;
-					foreach (Vector3 v in CubesToDraw[T])
-					{
-						Cube.Draw(v, Camera.AbsoluteDirection, Camera.AbsoluteUp, Camera.AbsoluteSide, 0.2, Camera.AbsolutePosition, T);
-					}
-				}
-			}
-
-			// overlay (cab / interior) layer
-			Fog.Enabled = false;
-			UpdateViewport(ViewportChangeMode.ChangeToCab);
-
-			/*
-			 * We must reset the shader between overlay and world layers for correct lighting results.
-			 * Additionally, the viewport change updates the projection matrix
-			 */
-			DefaultShader.Activate();
-			ResetShader(DefaultShader);
-			DefaultShader.SetCurrentProjectionMatrix(CurrentProjectionMatrix);
-
-            CurrentViewMatrix = Matrix4D.LookAt(Vector3.Zero, new Vector3(Camera.AbsoluteDirection.X, Camera.AbsoluteDirection.Y, -Camera.AbsoluteDirection.Z), new Vector3(Camera.AbsoluteUp.X, Camera.AbsoluteUp.Y, -Camera.AbsoluteUp.Z));
-			
-			if (Camera.CurrentRestriction == CameraRestrictionMode.NotAvailable || Camera.CurrentRestriction == CameraRestrictionMode.Restricted3D)
-			{
-				ResetOpenGlState(); // TODO: inserted
-				GL.Clear(ClearBufferMask.DepthBufferBit);
-				OptionLighting = true;
-				Color24 prevOptionAmbientColor = Lighting.OptionAmbientColor;
-				Color24 prevOptionDiffuseColor = Lighting.OptionDiffuseColor;
-				Lighting.OptionAmbientColor = Color24.LightGrey;
-				Lighting.OptionDiffuseColor = Color24.LightGrey;
-
-				DefaultShader.SetIsLight(true);
-				TransformedLightPosition = new Vector3(Lighting.OptionLightPosition.X, Lighting.OptionLightPosition.Y, -Lighting.OptionLightPosition.Z);
-				DefaultShader.SetLightPosition(TransformedLightPosition);
-				DefaultShader.SetLightAmbient(Lighting.OptionAmbientColor);
-				DefaultShader.SetLightDiffuse(Lighting.OptionDiffuseColor);
-				DefaultShader.SetLightSpecular(Lighting.OptionSpecularColor);
-				DefaultShader.SetLightModel(Lighting.LightModel);
-
-                // overlay opaque face
-                foreach (FaceState face in overlayOpaqueFaces)
+	
+				foreach (FaceState face in opaqueFaces)
 				{
 					face.Draw();
 				}
-
-				// overlay alpha face
+	
+				// alpha face
 				ResetOpenGlState();
+				
 				if (Interface.CurrentOptions.TransparencyMode == TransparencyMode.Performance)
 				{
 					SetBlendFunc();
 					SetAlphaFunc(AlphaFunction.Greater, 0.0f);
 					GL.DepthMask(false);
-
-					foreach (FaceState face in overlayAlphaFaces)
+	
+					foreach (FaceState face in alphaFaces)
 					{
 						face.Draw();
 					}
@@ -397,8 +256,8 @@ namespace OpenBve.Graphics
 					UnsetBlendFunc();
 					SetAlphaFunc(AlphaFunction.Equal, 1.0f);
 					GL.DepthMask(true);
-
-					foreach (FaceState face in overlayAlphaFaces)
+	
+					foreach (FaceState face in alphaFaces)
 					{
 						if (face.Object.Prototype.Mesh.Materials[face.Face.Material].BlendMode == MeshMaterialBlendMode.Normal && face.Object.Prototype.Mesh.Materials[face.Face.Material].GlowAttenuationData == 0)
 						{
@@ -408,13 +267,13 @@ namespace OpenBve.Graphics
 							}
 						}
 					}
-
+	
 					SetBlendFunc();
 					SetAlphaFunc(AlphaFunction.Less, 1.0f);
 					GL.DepthMask(false);
 					bool additive = false;
-
-					foreach (FaceState face in overlayAlphaFaces)
+	
+					foreach (FaceState face in alphaFaces)
 					{
 						if (face.Object.Prototype.Mesh.Materials[face.Face.Material].BlendMode == MeshMaterialBlendMode.Additive)
 						{
@@ -435,30 +294,190 @@ namespace OpenBve.Graphics
 						face.Draw();
 					}
 				}
-
-				Lighting.OptionAmbientColor = prevOptionAmbientColor;
-				Lighting.OptionDiffuseColor = prevOptionDiffuseColor;
-				Lighting.Initialize();
-			}
-			else
-			{
-				/*
-                 * Render 2D Cab
-                 * This is actually an animated object generated on the fly and held in memory
-                 */
+	
+				// motion blur
 				ResetOpenGlState();
-				OptionLighting = false;
-				DefaultShader.SetIsLight(false);
-
-                SetBlendFunc();
-				UnsetAlphaFunc();
+				SetAlphaFunc(AlphaFunction.Greater, 0.0f);
 				GL.Disable(EnableCap.DepthTest);
 				GL.DepthMask(false);
-				foreach (FaceState face in overlayAlphaFaces)
+				OptionLighting = false;
+	
+				if (Interface.CurrentOptions.MotionBlur != MotionBlurMode.None)
 				{
-					face.Draw();
+					DefaultShader.Deactivate();
+	                MotionBlur.RenderFullscreen(Interface.CurrentOptions.MotionBlur, FrameRate, Math.Abs(Camera.CurrentSpeed));
 				}
+	
+				// particle sources
+				SetBlendFunc();
+				SetAlphaFunc(AlphaFunction.Greater, 0.0f);
+				if(CurrentInterface != InterfaceType.GLMainMenu)
+				{
+					foreach (TrainBase train in Program.TrainManager.Trains)
+					{
+						train.UpdateParticleSources(TimeElapsed);
+					}
+	
+					// ReSharper disable once PossibleInvalidCastExceptionInForeachLoop
+					foreach (ScriptedTrain scriptedTrain in Program.TrainManager.TFOs)
+					{
+						scriptedTrain.UpdateParticleSources(TimeElapsed);
+					}
+					
+				}
+	
+				if (Interface.CurrentOptions.ShowEvents)
+				{
+					if (Math.Abs(CameraTrackFollower.TrackPosition - events.LastTrackPosition) > 50)
+					{
+						events.LastTrackPosition = CameraTrackFollower.TrackPosition;
+						CubesToDraw.Clear();
+						for (int i = 0; i < Program.CurrentRoute.Tracks.Count; i++)
+						{
+							int railIndex = Program.CurrentRoute.Tracks.ElementAt(i).Key;
+							events.FindEvents(railIndex);
+						}
+					}
+	
+					for (int i = 0; i < CubesToDraw.Count; i++)
+					{
+						Texture T = CubesToDraw.ElementAt(i).Key;
+						foreach (Vector3 v in CubesToDraw[T])
+						{
+							Cube.Draw(v, Camera.AbsoluteDirection, Camera.AbsoluteUp, Camera.AbsoluteSide, 0.2, Camera.AbsolutePosition, T);
+						}
+					}
+				}
+	
+				// overlay (cab / interior) layer
+				Fog.Enabled = false;
+				UpdateViewport(ViewportChangeMode.ChangeToCab);
+	
+				/*
+				 * We must reset the shader between overlay and world layers for correct lighting results.
+				 * Additionally, the viewport change updates the projection matrix
+				 */
+				DefaultShader.Activate();
+				ResetShader(DefaultShader);
+				DefaultShader.SetCurrentProjectionMatrix(CurrentProjectionMatrix);
+	
+	            CurrentViewMatrix = Matrix4D.LookAt(Vector3.Zero, new Vector3(Camera.AbsoluteDirection.X, Camera.AbsoluteDirection.Y, -Camera.AbsoluteDirection.Z), new Vector3(Camera.AbsoluteUp.X, Camera.AbsoluteUp.Y, -Camera.AbsoluteUp.Z));
+				
+				if (Camera.CurrentRestriction == CameraRestrictionMode.NotAvailable || Camera.CurrentRestriction == CameraRestrictionMode.Restricted3D)
+				{
+					ResetOpenGlState(); // TODO: inserted
+					GL.Clear(ClearBufferMask.DepthBufferBit);
+					OptionLighting = true;
+					Color24 prevOptionAmbientColor = Lighting.OptionAmbientColor;
+					Color24 prevOptionDiffuseColor = Lighting.OptionDiffuseColor;
+					Lighting.OptionAmbientColor = Color24.LightGrey;
+					Lighting.OptionDiffuseColor = Color24.LightGrey;
+	
+					DefaultShader.SetIsLight(true);
+					TransformedLightPosition = new Vector3(Lighting.OptionLightPosition.X, Lighting.OptionLightPosition.Y, -Lighting.OptionLightPosition.Z);
+					DefaultShader.SetLightPosition(TransformedLightPosition);
+					DefaultShader.SetLightAmbient(Lighting.OptionAmbientColor);
+					DefaultShader.SetLightDiffuse(Lighting.OptionDiffuseColor);
+					DefaultShader.SetLightSpecular(Lighting.OptionSpecularColor);
+					DefaultShader.SetLightModel(Lighting.LightModel);
+	
+	                // overlay opaque face
+	                foreach (FaceState face in overlayOpaqueFaces)
+					{
+						face.Draw();
+					}
+	
+					// overlay alpha face
+					ResetOpenGlState();
+					if (Interface.CurrentOptions.TransparencyMode == TransparencyMode.Performance)
+					{
+						SetBlendFunc();
+						SetAlphaFunc(AlphaFunction.Greater, 0.0f);
+						GL.DepthMask(false);
+	
+						foreach (FaceState face in overlayAlphaFaces)
+						{
+							face.Draw();
+						}
+					}
+					else
+					{
+						UnsetBlendFunc();
+						SetAlphaFunc(AlphaFunction.Equal, 1.0f);
+						GL.DepthMask(true);
+	
+						foreach (FaceState face in overlayAlphaFaces)
+						{
+							if (face.Object.Prototype.Mesh.Materials[face.Face.Material].BlendMode == MeshMaterialBlendMode.Normal && face.Object.Prototype.Mesh.Materials[face.Face.Material].GlowAttenuationData == 0)
+							{
+								if (face.Object.Prototype.Mesh.Materials[face.Face.Material].Color.A == 255)
+								{
+									face.Draw();
+								}
+							}
+						}
+	
+						SetBlendFunc();
+						SetAlphaFunc(AlphaFunction.Less, 1.0f);
+						GL.DepthMask(false);
+						bool additive = false;
+	
+						foreach (FaceState face in overlayAlphaFaces)
+						{
+							if (face.Object.Prototype.Mesh.Materials[face.Face.Material].BlendMode == MeshMaterialBlendMode.Additive)
+							{
+								if (!additive)
+								{
+									UnsetAlphaFunc();
+									additive = true;
+								}
+							}
+							else
+							{
+								if (additive)
+								{
+									SetAlphaFunc();
+									additive = false;
+								}
+							}
+							face.Draw();
+						}
+					}
+	
+					Lighting.OptionAmbientColor = prevOptionAmbientColor;
+					Lighting.OptionDiffuseColor = prevOptionDiffuseColor;
+					Lighting.Initialize();
+				}
+				else
+				{
+					/*
+	                 * Render 2D Cab
+	                 * This is actually an animated object generated on the fly and held in memory
+	                 */
+					ResetOpenGlState();
+					OptionLighting = false;
+					DefaultShader.SetIsLight(false);
+	
+	                SetBlendFunc();
+					UnsetAlphaFunc();
+					GL.Disable(EnableCap.DepthTest);
+					GL.DepthMask(false);
+					foreach (FaceState face in overlayAlphaFaces)
+					{
+						face.Draw();
+					}
+				}
+	
 			}
+
+			// Keep the HUD on the normal cab viewport even though the external
+			// renderer is responsible for all 3D scene rendering.
+			if (external)
+			{
+				Fog.Enabled = false;
+				UpdateViewport(ViewportChangeMode.ChangeToCab);
+			}
+
 			// render touch
 			OptionLighting = false;
 			if (external)

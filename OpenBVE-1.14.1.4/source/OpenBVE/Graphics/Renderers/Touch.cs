@@ -39,6 +39,12 @@ namespace OpenBve.Graphics.Renderers
 
         private void ShowObject(ObjectState state)
         {
+            // Picking still draws these, so they need GPU data even when headless.
+            if (renderer.Headless && state.Prototype.Mesh.VAO == null)
+            {
+                VAOExtensions.CreateOrUpdateVAO(state.Prototype.Mesh, false, renderer.DefaultShader.VertexLayout, renderer, true);
+            }
+
             touchableObject.Add(state);
         }
 

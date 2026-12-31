@@ -1029,6 +1029,9 @@ namespace OpenBve
 		private static volatile bool resetTrainChannel;
 		// Parts of other trains that move only with their car.
 		private static readonly HashSet<ObjectState> OtherStaticParts = new HashSet<ObjectState>();
+		private static readonly Dictionary<ObjectState, KeyValuePair<int, int>> SentStatic =
+			new Dictionary<ObjectState, KeyValuePair<int, int>>();
+		private static readonly HashSet<ObjectState> LiveStatic = new HashSet<ObjectState>();
 		private static readonly Dictionary<ObjectState, int> TrainObjectCar = new Dictionary<ObjectState, int>();
 
 		private static void StartChannel(string suffix, string requestType)
@@ -1117,6 +1120,7 @@ namespace OpenBve
 					SentTrainMeshIds.Clear();
 					SentStaticCab.Clear();
 					SentDynamic.Clear();
+					SentStatic.Clear();
 					SentDynamicMeshIds.Clear();
 
 					using (StreamReader reader =
@@ -1303,6 +1307,7 @@ namespace OpenBve
 
 			if (request.Type == "getStaticObjectSnapshot")
 			{
+				LiveStatic.Clear();
 				StaticObjectSnapshot scenery = Program.Renderer == null
 					? null
 					: BuildObjectSnapshot(
@@ -1313,6 +1318,15 @@ namespace OpenBve
 				if (scenery != null)
 				{
 					scenery.Environment = BuildEnvironment();
+				}
+
+				// Forget objects that have gone, so they are sent again if they return.
+				foreach (var gone in new List<ObjectState>(SentStatic.Keys))
+				{
+					if (!LiveStatic.Contains(gone))
+					{
+						SentStatic.Remove(gone);
+					}
 				}
 
 				return new IpcResponse
@@ -1379,6 +1393,7 @@ namespace OpenBve
 				{
 					resetDynamicChannel = false;
 					SentDynamic.Clear();
+					SentStatic.Clear();
 					SentDynamicMeshIds.Clear();
 				}
 
@@ -1561,10 +1576,14 @@ namespace OpenBve
 						!string.IsNullOrEmpty(pixelTexture.PixelsBase64))
 					{
 						texture.PixelsBase64 = pixelTexture.PixelsBase64;
+						if (pixelTexture != texture && !string.IsNullOrEmpty(pixelTexture.TexturePath))
+						{
+							pixelTexture.PixelsBase64 = null;
+						}
 					}
 				}
 
-				return new IpcResponse
+				IpcResponse textureResponse = new IpcResponse
 				{
 					Type = "texture",
 					Status = "ok",
@@ -1582,6 +1601,12 @@ namespace OpenBve
 					TotalFrames = texture.TotalFrames,
 					FrameInterval = texture.FrameInterval
 				};
+				// The response holds its own reference; the cache need not.
+				if (!string.IsNullOrEmpty(texture.TexturePath))
+				{
+					texture.PixelsBase64 = null;
+				}
+				return textureResponse;
 			}
 
 			if (request.Type == "control")
@@ -1884,8 +1909,17 @@ namespace OpenBve
 				background.Texture != null)
 			{
 				data.BackgroundTextureId = RegisterTexture(background.Texture);
-				data.BackgroundWidth = background.Texture.Width;
-				data.BackgroundHeight = background.Texture.Height;
+				// Headless never draws it, so it may not be loaded yet: decode to get its size.
+				var image = background.Texture;
+				if ((image.Width <= 0 || image.Height <= 0) && image.Origin != null &&
+					image.Origin.GetTexture(out var decoded) && decoded != null)
+				{
+					image = decoded;
+					// Keep the size so this is only done once.
+					background.Texture.Size = decoded.Size;
+				}
+				data.BackgroundWidth = image.Width;
+				data.BackgroundHeight = image.Height;
 				data.BackgroundRepetition = background.Repetition;
 				data.BackgroundKeepAspect = background.KeepAspectRatio;
 				data.BackgroundDistance = background.BackgroundImageDistance;
@@ -1924,6 +1958,17 @@ namespace OpenBve
 				}
 			}
 
+			// A texture OpenBVE has not drawn yet (e.g. behind the camera) has no size.
+			// Decode it here: the mesh definition naming it is only sent once.
+			Texture key = texture;
+			bool decodedHere = false;
+			if ((texture.Size.X <= 0 || texture.Size.Y <= 0) && texture.Origin != null &&
+				texture.Origin.GetTexture(out Texture decoded) && decoded != null)
+			{
+				texture = decoded;
+				decodedHere = true;
+			}
+
 			if (texture.Origin is PathOrigin pathOrigin)
 			{
 				TextureParameters parameters = pathOrigin.Parameters;
@@ -1953,7 +1998,7 @@ namespace OpenBve
 				string texturePath = null;
 
 
-				PathOrigin directpathOrigin = texture.Origin as PathOrigin;
+				PathOrigin directpathOrigin = key.Origin as PathOrigin;
 
 				if (directpathOrigin != null)
 				{
@@ -1984,7 +2029,7 @@ namespace OpenBve
 							PixelFormat = "RGBA8",
 							TexturePath = texturePath,
 							PixelsBase64 = null,
-							SourceTexture = texture,
+							SourceTexture = key,
 							CurrentFrame = frame,
 							TotalFrames = Math.Max(1, texture.TotalFrames),
 							FrameInterval = texture.FrameInterval,
@@ -1994,10 +2039,10 @@ namespace OpenBve
 
 						Dictionary<int, string> frameIds;
 
-						if (!TextureFrameIds.TryGetValue(texture, out frameIds))
+						if (!TextureFrameIds.TryGetValue(key, out frameIds))
 						{
 							frameIds = new Dictionary<int, string>();
-							TextureFrameIds.Add(texture, frameIds);
+							TextureFrameIds.Add(key, frameIds);
 						}
 
 						frameIds[frame] = textureId;
@@ -2013,6 +2058,11 @@ namespace OpenBve
 				byte[] rgba = new byte[rgbaLength];
 
 				byte[] sourceBytes = texture.Bytes;
+				// The array stays usable here; this stops it being retained afterwards.
+				if (!decodedHere && !texture.MultipleFrames)
+				{
+					texture.ReleaseBytes();
+				}
 
 				if (sourceBytes == null)
 				{
@@ -2157,10 +2207,10 @@ namespace OpenBve
 
 						Dictionary<int, string> frameIds;
 
-						if (!TextureFrameIds.TryGetValue(texture, out frameIds))
+						if (!TextureFrameIds.TryGetValue(key, out frameIds))
 						{
 							frameIds = new Dictionary<int, string>();
-							TextureFrameIds.Add(texture, frameIds);
+							TextureFrameIds.Add(key, frameIds);
 						}
 
 						frameIds[frame] = existingId;
@@ -2214,7 +2264,7 @@ namespace OpenBve
 						CurrentFrame = frame,
 						TotalFrames = Math.Max(1, texture.TotalFrames),
 						FrameInterval = texture.FrameInterval,
-						SourceTexture = texture,
+						SourceTexture = key,
 					};
 
 					ExportedTextures.Add(textureId, data);
@@ -2222,10 +2272,10 @@ namespace OpenBve
 
 					Dictionary<int, string> registeredFrameIds;
 
-					if (!TextureFrameIds.TryGetValue(texture, out registeredFrameIds))
+					if (!TextureFrameIds.TryGetValue(key, out registeredFrameIds))
 					{
 						registeredFrameIds = new Dictionary<int, string>();
-						TextureFrameIds.Add(texture, registeredFrameIds);
+						TextureFrameIds.Add(key, registeredFrameIds);
 					}
 
 					registeredFrameIds[frame] = textureId;
@@ -2650,6 +2700,26 @@ namespace OpenBve
 					}
 				}
 
+				if (ReferenceEquals(stableInstanceIds, StaticInstanceIds))
+				{
+					if (result.ActiveInstanceIds == null)
+					{
+						result.ActiveInstanceIds = new List<int>();
+					}
+					result.ActiveInstanceIds.Add(currentInstanceId);
+					LiveStatic.Add(state);
+
+					// Value: day/night blend and when sent. Resent after 1-2 minutes as a safeguard.
+					int blend = (int)state.DaytimeNighttimeBlend;
+					int now = Environment.TickCount;
+					if (SentStatic.TryGetValue(state, out var sent) && sent.Key == blend &&
+						unchecked(now - sent.Value) < 60000 + currentInstanceId % 60 * 1000)
+					{
+						continue;
+					}
+					SentStatic[state] = new KeyValuePair<int, int>(blend, now);
+				}
+
 				StaticObject prototype = state.Prototype;
 int meshId;
 
@@ -2739,7 +2809,7 @@ Normal = new[] { faceVertex.Normal.X, faceVertex.Normal.Y, faceVertex.Normal.Z }
 							HasLightMapTexture = material.LightMapTexture != null,
 
 							DaytimeTextureId = RegisterTexture(material.DaytimeTexture),
-							NighttimeTextureId = null,
+							NighttimeTextureId = RegisterTexture(material.NighttimeTexture),
 							LightMapTextureId = null
 						});
 					}
@@ -2827,6 +2897,7 @@ IsInterior =
 					SentTrainMeshIds.Clear();
 					SentStaticCab.Clear();
 					SentDynamic.Clear();
+					SentStatic.Clear();
 					SentDynamicMeshIds.Clear();
 		}
 

@@ -95,12 +95,6 @@ namespace OpenBve
 		//This renders the frame
 		protected override void OnRenderFrame(FrameEventArgs e)
 		{
-			ProcessRenderFrame();
-		}
-
-		/// <summary>Processes one completed simulation/render update cycle. Kept separate from the OpenTK callback so a non-window loop can reuse it.</summary>
-		internal void ProcessRenderFrame()
-		{
 			
 			if (!firstFrame)
 			{
@@ -122,6 +116,7 @@ namespace OpenBve
 			}
 			
 			Program.Renderer.RenderThreadJobWaiting = false;
+			ExternalRenderer.Update(this, loadComplete && Program.Renderer.CurrentInterface != InterfaceType.GLMainMenu);
 			// External IPC: read the scene here, after the previous frame's updates have finished
 			ExternalIpcServer.ProcessMainThreadJobs();
 			double TimeElapsed = RenderTimeElapsed;
@@ -137,11 +132,8 @@ namespace OpenBve
 				{
 					Thread.Sleep(10);
 				}
-				if (!Program.DisableRendering)
-				{
-					Program.Renderer.RenderScene(TimeElapsed, RealTimeElapsed);
-					SwapBuffers();
-				}
+				Program.Renderer.RenderScene(TimeElapsed, RealTimeElapsed);
+				SwapBuffers();
 				if (MainLoop.Quit != QuitMode.ContinueGame)
 				{
 					Close();
@@ -280,12 +272,9 @@ namespace OpenBve
 			{
 				Program.Renderer.Lighting.UpdateLighting(Program.CurrentRoute.SecondsSinceMidnight, Program.CurrentRoute.LightDefinitions);
 			}
-			if (!Program.DisableRendering)
-			{
-				Program.Renderer.RenderScene(TimeElapsed, RealTimeElapsed);
-				Program.Renderer.GameWindow.SwapBuffers();
-			}
+			Program.Renderer.RenderScene(TimeElapsed, RealTimeElapsed);
 			Program.Sounds.Update(TimeElapsed);
+			Program.Renderer.GameWindow.SwapBuffers();
 			Game.UpdateBlackBox();
 			// pause/menu
 			
@@ -335,12 +324,6 @@ namespace OpenBve
 		}
 
 		protected override void OnUpdateFrame(FrameEventArgs e)
-		{
-			ProcessUpdateFrame();
-		}
-
-		/// <summary>Advances route and train simulation state for one update cycle.</summary>
-		internal void ProcessUpdateFrame()
 		{
 			TimeFactor = MainLoop.TimeFactor;
 			// timer
@@ -487,6 +470,9 @@ namespace OpenBve
 		protected override void OnLoad(EventArgs e)
 		{
 			ExternalIpcServer.Start();
+			ExternalRenderer.Start();
+			// Decide once, before anything is loaded. /norender=1 is for testing with the Unreal Editor.
+			Program.Renderer.Headless = Program.DisableRendering || ExternalRenderer.Launched;
 			if (Program.CurrentHost.Platform == HostPlatform.MicrosoftWindows && WindowState != WindowState.Fullscreen)
 			{
 				int w = DisplayDevice.Default.Width;
@@ -614,6 +600,7 @@ namespace OpenBve
 				int hstart = FindWindowEx(GetDesktopWindow(), 0, "button", 0);
 				ShowWindow(hstart,1);
 			}
+			ExternalRenderer.Stop();
 			ExternalIpcServer.Stop();
 			base.OnClosing(e);
 		}
@@ -692,7 +679,8 @@ namespace OpenBve
 			Game.LogTrainName = Path.GetFileName(MainLoop.currentResult.TrainFolder);
 			Game.LogDateTime = DateTime.Now;
 
-			if (Interface.CurrentOptions.LoadInAdvance)
+			// Uploading every texture to the GPU is pointless when nothing is drawn with them.
+			if (Interface.CurrentOptions.LoadInAdvance && !Program.Renderer.Headless)
 			{
 				Program.Renderer.TextureManager.LoadAllTextures();
 			}
