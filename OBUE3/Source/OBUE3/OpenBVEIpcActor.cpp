@@ -608,6 +608,7 @@ public:
         
 
         TextureRequestsQueuedCount.fetch_add(1, std::memory_order_relaxed);
+        UE_LOG(LogTemp, Display, TEXT("[OpenBVE Texture Timeline] IPC_QUEUE UTC=%.6f ID=%s IncludePixels=%d"), FPlatformTime::Seconds(), *TextureId, bIncludePixels ? 1 : 0);
         TextureRequestQueue.Enqueue(Request);
     }
     void QueueSetHandles(
