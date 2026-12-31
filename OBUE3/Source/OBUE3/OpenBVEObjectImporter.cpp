@@ -1855,6 +1855,9 @@ void AOpenBVEObjectImporter::ResetImportedSession(const FString& NewSessionId)
     CachedSceneryRevision = INDEX_NONE;
     CachedTrainRevision = INDEX_NONE;
     CachedDynamicRevision = INDEX_NONE;
+    LastEnvironmentAppliedSceneryRevision = INDEX_NONE;
+    LastRouteBrightnessAppliedTrainRevision = INDEX_NONE;
+    LastSnapshotWaitDiagnosticSeconds = 0.0;
 
     bPreparedTextureWaitCacheValid = false;
     PreparedRequiredTextureIds.Reset();
