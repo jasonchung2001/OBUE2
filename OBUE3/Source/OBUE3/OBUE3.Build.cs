@@ -9,7 +9,7 @@ public class OBUE3 : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 	
-		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput" , "Json" , "ProceduralMeshComponent", "MeshDescription", "StaticMeshDescription" });
+		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "RenderCore", "InputCore", "EnhancedInput" , "Json" , "ProceduralMeshComponent", "MeshDescription", "StaticMeshDescription" });
 
         PrivateDependencyModuleNames.AddRange(new string[] { "ImageWrapper" });
 
