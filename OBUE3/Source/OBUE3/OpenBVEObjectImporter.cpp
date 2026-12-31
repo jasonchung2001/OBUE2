@@ -3725,46 +3725,40 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         static_cast<int32>(FlagsValue),
                         static_cast<int32>(BlendModeValue)
                     );
-                    if (MaterialObject->TryGetStringField(
-                        TEXT("daytimeTextureId"),
-                        DaytimeTextureId))
-                    {
-                        if (!DaytimeTextureId.IsEmpty())
-                        {
-                            TObjectPtr<UTexture2D>* ExistingTexture =
-                                CreatedTextures.Find(DaytimeTextureId);
+                                        SnapshotMaterialCache.Add(MaterialKey, MID);
+                }
 
+                // Texture IDs belong to the current snapshot material data. Always
+                // refresh the cached MID, even when its material instance was created
+                // earlier in this snapshot.
+                if (MID)
+                {
+                    if (!DaytimeTextureId.IsEmpty())
+                    {
+                        TObjectPtr<UTexture2D>* ExistingTexture =
+                            CreatedTextures.Find(DaytimeTextureId);
+
+                        if (ExistingTexture && IsValid(ExistingTexture->Get()))
+                        {
+                            MID->SetTextureParameterValue(
+                                TextureParameterName,
+                                ExistingTexture->Get());
+                        }
+                        else
+                        {
+                            PendingTextureMaterials.FindOrAdd(
+                                DaytimeTextureId).AddUnique(MID);
+                        }
+
+                        // Train materials without a separate night texture use
+                        // their daytime texture for the night-blend input as well.
+                        if (bTrainSnapshot)
+                        {
                             if (ExistingTexture && IsValid(ExistingTexture->Get()))
                             {
                                 MID->SetTextureParameterValue(
-                                    TextureParameterName,
-                                    ExistingTexture->Get());
-                            }
-                            else
-                            {
-                                PendingTextureMaterials.FindOrAdd(
-                                    DaytimeTextureId).Add(MID);
-                            }
-                        }
-
-                        // A train face without a nighttime texture must use
-                        // its daytime texture for both sides of the night blend.
-                        if (bTrainSnapshot &&
-                            !DaytimeTextureId.IsEmpty())
-                        {
-                            TObjectPtr<UTexture2D>* DayTexture =
-                                CreatedTextures.Find(DaytimeTextureId);
-
-                            if (DayTexture && IsValid(DayTexture->Get()))
-                            {
-                                MID->SetTextureParameterValue(
                                     NightTextureParameterName,
-                                    DayTexture->Get());
-                                UE_LOG(
-                                    LogTemp,
-                                    Verbose,
-                                    TEXT("[OpenBVE Materials] Applied daytime texture %s as nighttime fallback immediately."),
-                                    *DaytimeTextureId);
+                                    ExistingTexture->Get());
                             }
                             else
                             {
@@ -3773,6 +3767,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                             }
                         }
                     }
+
                     if (!NighttimeTextureId.IsEmpty() &&
                         !FailedTextureIds.Contains(NighttimeTextureId))
                     {
@@ -3789,11 +3784,66 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         else
                         {
                             PendingNightTextureMaterials.FindOrAdd(
-                                NighttimeTextureId).Add(MID);
+                                NighttimeTextureId).AddUnique(MID);
                         }
                     }
 
-                    SnapshotMaterialCache.Add(MaterialKey, MID);
+                    // Read back the actual parameter values. A valid texture UObject
+                    // in CreatedTextures does not prove that this MID references it.
+                    UTexture* BoundDayTexture =
+                        MID->K2_GetTextureParameterValue(TextureParameterName);
+                    UTexture* BoundNightTexture =
+                        MID->K2_GetTextureParameterValue(NightTextureParameterName);
+
+                    UTexture* ExpectedDayTexture = nullptr;
+                    if (const TObjectPtr<UTexture2D>* Expected =
+                        CreatedTextures.Find(DaytimeTextureId))
+                    {
+                        ExpectedDayTexture = Expected->Get();
+                    }
+
+                    const FString ExpectedNightId =
+                        !NighttimeTextureId.IsEmpty()
+                            ? NighttimeTextureId
+                            : (bTrainSnapshot ? DaytimeTextureId : FString());
+
+                    UTexture* ExpectedNightTexture = nullptr;
+                    if (!ExpectedNightId.IsEmpty())
+                    {
+                        if (const TObjectPtr<UTexture2D>* Expected =
+                            CreatedTextures.Find(ExpectedNightId))
+                        {
+                            ExpectedNightTexture = Expected->Get();
+                        }
+                    }
+
+                    const TCHAR* DayStatus =
+                        DaytimeTextureId.IsEmpty()
+                            ? TEXT("NO_ID")
+                            : (IsValid(ExpectedDayTexture)
+                                ? (BoundDayTexture == ExpectedDayTexture ? TEXT("MATCH") : TEXT("MISMATCH"))
+                                : TEXT("PENDING"));
+                    const TCHAR* NightStatus =
+                        ExpectedNightId.IsEmpty()
+                            ? TEXT("NO_ID")
+                            : (IsValid(ExpectedNightTexture)
+                                ? (BoundNightTexture == ExpectedNightTexture ? TEXT("MATCH") : TEXT("MISMATCH"))
+                                : TEXT("PENDING"));
+
+                    UE_LOG(
+                        LogTemp,
+                        Display,
+                        TEXT("[OpenBVE Material Binding] Mesh=%d Material=%d MID=%s DayId=%s DayBound=%s DayStatus=%s NightId=%s NightBound=%s NightStatus=%s"),
+                        CurrentMeshId,
+                        MaterialIndex,
+                        *MID->GetName(),
+                        DaytimeTextureId.IsEmpty() ? TEXT("<none>") : *DaytimeTextureId,
+                        IsValid(BoundDayTexture) ? *BoundDayTexture->GetName() : TEXT("<none>"),
+                        DayStatus,
+                        ExpectedNightId.IsEmpty() ? TEXT("<none>") : *ExpectedNightId,
+                        IsValid(BoundNightTexture) ? *BoundNightTexture->GetName() : TEXT("<none>"),
+                        NightStatus);
+                }
                 }
                 if (MID)
                 {
