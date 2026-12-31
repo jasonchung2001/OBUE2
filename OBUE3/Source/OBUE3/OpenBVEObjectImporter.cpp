@@ -4527,7 +4527,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
     for (const TPair<int32, TObjectPtr<UProceduralMeshComponent>>& Pair
         : TargetComponentsByInstanceId)
     {
-        if ((bCabSnapshot && Pair.Key >= 2000000) || (!bCabSnapshot && bTrainSnapshot && Pair.Key < 2000000) || (!bTrainSnapshot && !bCabSnapshot && !SnapshotInstanceIds.Contains(Pair.Key)))
+        if ((bCabSnapshot && Pair.Key >= 2000000 && !SnapshotInstanceIds.Contains(Pair.Key)) || (!bCabSnapshot && bTrainSnapshot && Pair.Key < 2000000 && !SnapshotInstanceIds.Contains(Pair.Key)) || (!bTrainSnapshot && !bCabSnapshot && !SnapshotInstanceIds.Contains(Pair.Key)))
         {
             RemovedInstanceIds.Add(Pair.Key);
         }
