@@ -1555,7 +1555,7 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
         {
             const FString& TextureId = DecodedPair.Key;
             TObjectPtr<UTexture2D>* ExistingTexture = CreatedTextures.Find(TextureId);
-            if (ExistingTexture && IsValid(ExistingTexture->Get()) && IsTextureResourceReady(DaytimeTextureId))
+            if (ExistingTexture && IsValid(ExistingTexture->Get()) && IsTextureResourceReady(TextureId))
             {
                 TextureCreateRetryLastAttemptSeconds.Remove(TextureId);
                 continue;
@@ -2738,7 +2738,19 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
     }
 
     const double TextureDiscoveryMs =
-    UE_LOG(LogTemp, Display, TEXT("[OpenBVE Texture Timeline] SNAPSHOT UTC=%.6f Kind=%s Revision=%d Meshes=%d RequiredTextures=%d"), FPlatformTime::Seconds(), bDynamicSnapshot ? TEXT("DYNAMIC") : (bTrainSnapshot ? TEXT("TRAIN") : (bCabSnapshot ? TEXT("CAB") : TEXT("STATIC"))), CurrentRevision, SnapshotMeshIds.Num(), RequiredTextureIds.Num());
+        (FPlatformTime::Seconds() - TextureDiscoveryStartSeconds) * 1000.0;
+
+    UE_LOG(
+        LogTemp,
+        Display,
+        TEXT("[OpenBVE Texture Timeline] SNAPSHOT UTC=%.6f Kind=%s Revision=%d Meshes=%d RequiredTextures=%d DiscoveryMs=%.3f"),
+        FPlatformTime::Seconds(),
+        bDynamicSnapshot ? TEXT("DYNAMIC") : (bTrainSnapshot ? TEXT("TRAIN") : (bCabSnapshot ? TEXT("CAB") : TEXT("STATIC"))),
+        CurrentRevision,
+        SnapshotMeshIds.Num(),
+        RequiredTextureIds.Num(),
+        TextureDiscoveryMs);
+
     int32 TextureTimelineLogged = 0;
     for (const FString& TextureId : RequiredTextureIds)
     {
@@ -2746,8 +2758,6 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         const TObjectPtr<UTexture2D>* Existing = CreatedTextures.Find(TextureId);
         UE_LOG(LogTemp, Display, TEXT("[OpenBVE Texture Timeline] SNAPSHOT_TEXTURE Kind=%s Revision=%d ID=%s Created=%d ResourceReady=%d Decoded=%d PendingDecode=%d Failed=%d"), bDynamicSnapshot ? TEXT("DYNAMIC") : (bTrainSnapshot ? TEXT("TRAIN") : (bCabSnapshot ? TEXT("CAB") : TEXT("STATIC"))), CurrentRevision, *TextureId, Existing && IsValid(Existing->Get()) ? 1 : 0, IsTextureResourceReady(TextureId) ? 1 : 0, DecodedTextures.Contains(TextureId) ? 1 : 0, PendingTextureDecodeIds.Contains(TextureId) ? 1 : 0, FailedTextureIds.Contains(TextureId) ? 1 : 0);
     }
-
-        (FPlatformTime::Seconds() - TextureDiscoveryStartSeconds) * 1000.0;
 
     if (IsValid(IpcActor))
     {
