@@ -409,12 +409,14 @@ public:
 
                 // State has its own pipe, so drain textures in batches of up to 0.25 s.
                 constexpr int32 MaxTextureRequestsPerCycle = 16;
+                constexpr int32 MaxQueuedTextureResponses = 1;
                 int32 TextureRequestsThisCycle = 0;
                 int64 TextureResponseCharactersThisCycle = 0;
                 const double TextureBatchStartSeconds = FPlatformTime::Seconds();
                 FString TextureRequest;
 
                 while (TextureRequestsThisCycle < MaxTextureRequestsPerCycle &&
+                    TextureResponsesQueuedCount.load(std::memory_order_relaxed) < MaxQueuedTextureResponses &&
                     FPlatformTime::Seconds() - TextureBatchStartSeconds < 0.25 &&
                     TextureRequestQueue.Dequeue(TextureRequest))
                 {
@@ -424,7 +426,10 @@ public:
 
                     if (SendRequest(Converted.Get(), TextureResponse, 25.0))
                     {
-                        TextureResponseQueue.Enqueue(TextureResponse);
+                        // Increment before enqueue so the consumer cannot dequeue
+                        // and decrement the counter before it has been incremented.
+                        TextureResponsesQueuedCount.fetch_add(1, std::memory_order_relaxed);
+                        TextureResponseQueue.Enqueue(MoveTemp(TextureResponse));
                         ++TextureRequestsThisCycle;
                         ++TotalTextureRequestsSent;
                         TextureResponseCharactersThisCycle += TextureResponse.Len();
@@ -634,7 +639,13 @@ public:
     }
     bool DequeueTextureResponse(FString& OutResponse)
     {
-        return TextureResponseQueue.Dequeue(OutResponse);
+        if (!TextureResponseQueue.Dequeue(OutResponse))
+        {
+            return false;
+        }
+
+        TextureResponsesQueuedCount.fetch_sub(1, std::memory_order_relaxed);
+        return true;
     }
 
 private:
@@ -699,6 +710,7 @@ private:
 
     TQueue<FString, EQueueMode::Mpsc> TextureRequestQueue;
     std::atomic<int32> TextureRequestsQueuedCount{ 0 };
+    std::atomic<int32> TextureResponsesQueuedCount{ 0 };
 
     TQueue<FString, EQueueMode::Mpsc> TextureResponseQueue;
 
