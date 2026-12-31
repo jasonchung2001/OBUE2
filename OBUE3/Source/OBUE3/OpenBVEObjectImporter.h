@@ -18,6 +18,29 @@ class UMaterialInstanceDynamic;
 class FJsonObject;
 
 
+// Reflected key type because it is used by a UPROPERTY TMap.
+USTRUCT()
+struct FDynamicInstanceGroupKey
+{
+    GENERATED_BODY()
+
+    UPROPERTY()
+    int32 MeshId = INDEX_NONE;
+
+    UPROPERTY()
+    int32 CarIndex = INDEX_NONE;
+
+    bool operator==(const FDynamicInstanceGroupKey& Other) const
+    {
+        return MeshId == Other.MeshId && CarIndex == Other.CarIndex;
+    }
+
+    friend uint32 GetTypeHash(const FDynamicInstanceGroupKey& Key)
+    {
+        return HashCombine(GetTypeHash(Key.MeshId), GetTypeHash(Key.CarIndex));
+    }
+};
+
 /**
  * Builds static OpenBVE track objects from the snapshot supplied by AOpenBVEIpcActor.
  * This first importer creates one procedural component per exported instance.
@@ -279,23 +302,6 @@ private:
     TMap<int32, TObjectPtr<UProceduralMeshComponent>> ImportedDynamicComponentsByInstanceId;
     TMap<int32, int32> DynamicInstanceMeshIds;
     TMap<int32, int32> TrainInstanceMeshIds;
-
-    // Dynamic objects use reusable static meshes and are instanced per owning car.
-    struct FDynamicInstanceGroupKey
-    {
-        int32 MeshId = INDEX_NONE;
-        int32 CarIndex = INDEX_NONE;
-
-        bool operator==(const FDynamicInstanceGroupKey& Other) const
-        {
-            return MeshId == Other.MeshId && CarIndex == Other.CarIndex;
-        }
-
-        friend uint32 GetTypeHash(const FDynamicInstanceGroupKey& Key)
-        {
-            return HashCombine(GetTypeHash(Key.MeshId), GetTypeHash(Key.CarIndex));
-        }
-    };
 
     struct FDynamicInstanceLocation
     {
