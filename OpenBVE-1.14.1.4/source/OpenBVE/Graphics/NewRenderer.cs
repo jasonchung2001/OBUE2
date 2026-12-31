@@ -168,6 +168,10 @@ namespace OpenBve.Graphics
 
 			if (external)
 			{
+				// Keep the visibility list in sync with the camera while an external renderer
+				// is responsible for drawing the scene.
+				UpdateVisibility(false);
+
 				// Advances background changes; drawing is skipped when headless.
 				Program.CurrentRoute.UpdateBackground(TimeElapsed, CurrentInterface != InterfaceType.Normal);
 			}
