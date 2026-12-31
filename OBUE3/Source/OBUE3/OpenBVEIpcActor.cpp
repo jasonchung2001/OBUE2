@@ -199,7 +199,7 @@ public:
             FRunnableThread::Create(&TrainWorker, TEXT("OpenBVETrainWorker")));
 
         FOpenBVEChannelWorker TFOWorker(bStopRequested,
-            L"\\\\.\\pipe\\OpenBVE.Unreal.TFO", "{\"type\":\"getTFOObjectSnapshot\"}\\n",
+            L"\\\\.\\pipe\\OpenBVE.Unreal.TFO", "{\"type\":\"getTFOObjectSnapshot\"}\n",
             TEXT("getTFOObjectSnapshot"), 1.0 / 60.0,
             [this]() { return bInitialSnapshotLoadingComplete.load(std::memory_order_acquire) && !bTFOPending; },
             [this](FString&& Response)
@@ -1225,7 +1225,12 @@ void AOpenBVEIpcActor::PublishMergedDynamicAndTFOSnapshot()
     };
     if (LatestDynamicObjectSnapshotJson.IsValid() && !ParseRoot(LatestDynamicObjectSnapshotJson, DynamicRoot)) return;
     if (LatestTFOObjectSnapshotJson.IsValid() && !ParseRoot(LatestTFOObjectSnapshotJson, TFORoot)) return;
-    if (!DynamicRoot.IsValid()) DynamicRoot = MakeShared<FJsonObject>();
+    if (!DynamicRoot.IsValid())
+    {
+        DynamicRoot = TFORoot;
+        TFORoot.Reset();
+    }
+    if (!DynamicRoot.IsValid()) return;
     TSharedPtr<FJsonObject> DynamicObjects = DynamicRoot->GetObjectField(TEXT("dynamicObjects"));
     if (!DynamicObjects.IsValid()) return;
     if (TFORoot.IsValid())
