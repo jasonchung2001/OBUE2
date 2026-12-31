@@ -1016,7 +1016,7 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
 
         const float Wanted = FMath::Lerp(
             MinimumRouteBackgroundBrightness,
-            1.0f,
+            FMath::Max(1.0f, BackgroundBrightnessMultiplier),
             CurvedBrightness);
 
         if (CurrentRouteBackgroundBrightness < 0.0f)
@@ -1030,7 +1030,9 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
         }
 
         const float BackgroundScale = FMath::Clamp(
-            CurrentRouteBackgroundBrightness, 0.0f, 1.0f);
+            CurrentRouteBackgroundBrightness,
+            0.0f,
+            FMath::Max(1.0f, BackgroundBrightnessMultiplier));
 
         BackgroundMaterial->SetVectorParameterValue(
             TEXT("BaseColor"),
