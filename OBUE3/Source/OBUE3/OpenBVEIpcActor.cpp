@@ -1325,9 +1325,9 @@ void AOpenBVEIpcActor::PublishMergedDynamicAndTFOSnapshot(bool bNewDynamic, bool
                 }
                 DynamicObjects->SetArrayField(Field, Combined);
             }
-            const TArray<TSharedPtr<FJsonValue>>* Cars = nullptr;
-            if (TFOObjects->TryGetArrayField(TEXT("carTransforms"), Cars) && Cars)
-                DynamicObjects->SetArrayField(TEXT("carTransforms"), *Cars);
+            const TArray<TSharedPtr<FJsonValue>>* CarTransforms = nullptr;
+            if (TFOObjects->TryGetArrayField(TEXT("carTransforms"), CarTransforms) && CarTransforms)
+                DynamicObjects->SetArrayField(TEXT("carTransforms"), *CarTransforms);
         }
     }
     FString Merged;
@@ -1369,7 +1369,7 @@ void AOpenBVEIpcActor::NotifySnapshotImportComplete(
     UE_LOG(LogTemp, Verbose,
         TEXT("[OpenBVE IPC] %s snapshot import completed; next refresh may be requested."),
         bCabSnapshot ? TEXT("Cab") : (bTrainSnapshot ? TEXT("Train") :
-            (bDynamicSnapshot ? TEXT("Dynamic") : TEXT("Scenery")));
+            (bDynamicSnapshot ? TEXT("Dynamic") : TEXT("Scenery"))));
 }
 
 void AOpenBVEIpcActor::SetInitialSnapshotLoadingComplete(bool bComplete)
