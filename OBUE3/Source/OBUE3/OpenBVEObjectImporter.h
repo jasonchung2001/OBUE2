@@ -11,6 +11,8 @@ class AOpenBVECameraActor;
 class AOpenBVETrainActor;
 class ASkyLight;
 class UProceduralMeshComponent;
+class UInstancedStaticMeshComponent;
+class UStaticMesh;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
 class FJsonObject;
@@ -277,6 +279,37 @@ private:
     TMap<int32, TObjectPtr<UProceduralMeshComponent>> ImportedDynamicComponentsByInstanceId;
     TMap<int32, int32> DynamicInstanceMeshIds;
     TMap<int32, int32> TrainInstanceMeshIds;
+
+    // Dynamic objects use reusable static meshes and are instanced per owning car.
+    struct FDynamicInstanceGroupKey
+    {
+        int32 MeshId = INDEX_NONE;
+        int32 CarIndex = INDEX_NONE;
+
+        bool operator==(const FDynamicInstanceGroupKey& Other) const
+        {
+            return MeshId == Other.MeshId && CarIndex == Other.CarIndex;
+        }
+
+        friend uint32 GetTypeHash(const FDynamicInstanceGroupKey& Key)
+        {
+            return HashCombine(GetTypeHash(Key.MeshId), GetTypeHash(Key.CarIndex));
+        }
+    };
+
+    struct FDynamicInstanceLocation
+    {
+        FDynamicInstanceGroupKey Group;
+        int32 InstanceIndex = INDEX_NONE;
+    };
+
+    UPROPERTY(Transient)
+    TMap<int32, TObjectPtr<UStaticMesh>> DynamicStaticMeshesById;
+
+    UPROPERTY(Transient)
+    TMap<FDynamicInstanceGroupKey, TObjectPtr<UInstancedStaticMeshComponent>> DynamicInstanceGroups;
+
+    TMap<int32, FDynamicInstanceLocation> DynamicInstanceLocations;
 
     // One moving anchor per car; that car's parts are attached to it.
     UPROPERTY(Transient)
