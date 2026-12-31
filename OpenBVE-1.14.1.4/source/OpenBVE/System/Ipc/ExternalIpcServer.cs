@@ -2796,7 +2796,9 @@ namespace OpenBve
 							? NextTrainInstanceId++
 							: ReferenceEquals(stableInstanceIds, CabInstanceIds)
 								? NextCabInstanceId++
-								: NextDynamicInstanceId++;
+								: ReferenceEquals(stableInstanceIds, TFOInstanceIds)
+									? NextTFOInstanceId++
+									: NextDynamicInstanceId++;
 					stableInstanceIds.Add(state, currentInstanceId);
 				}
 
