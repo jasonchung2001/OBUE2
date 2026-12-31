@@ -122,6 +122,8 @@ private:
     TSharedPtr<FJsonObject> CachedTrainRoot;
     TSharedPtr<FJsonObject> CachedDynamicRoot;
     TMap<int32, TSharedPtr<FJsonObject>> CachedMeshDefinitions;
+    // Avoid repeating the same missing-definition warning on every dynamic snapshot.
+    TSet<int32> LoggedMissingMeshIds;
     FString CachedSessionId;
 
     // Reuse required-texture discovery while a snapshot waits for texture decoding.
