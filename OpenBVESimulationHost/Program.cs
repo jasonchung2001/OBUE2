@@ -83,6 +83,17 @@ namespace OpenBVESimulationHost
                     cabThread.IsBackground = true;
                     cabThread.Start();
 
+                    // TFO snapshots are isolated from ordinary dynamic scenery.
+                    var tfoThread = new Thread(() =>
+                    {
+                        using (var tfoAdapter = new OpenBveSimulationAdapter("OpenBVE.Simulation.TFO"))
+                        {
+                            new NamedPipeHost(pipeName + ".TFO", tfoAdapter).Run(shutdown.Token);
+                        }
+                    });
+                    tfoThread.IsBackground = true;
+                    tfoThread.Start();
+
                     host.Run(shutdown.Token);
                 }
             }
