@@ -3725,7 +3725,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         static_cast<int32>(FlagsValue),
                         static_cast<int32>(BlendModeValue)
                     );
-                                        SnapshotMaterialCache.Add(MaterialKey, MID);
+                    SnapshotMaterialCache.Add(MaterialKey, MID);
                 }
 
                 // Texture IDs belong to the current snapshot material data. Always
