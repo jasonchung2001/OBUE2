@@ -4156,6 +4156,54 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                     else
                     {
                         ProcMesh->SetMaterial(MaterialIndex, MID);
+
+                        // Dynamic objects use this MID as the source material
+                        // for the shared runtime UStaticMesh. Record whether
+                        // both texture references are already resolved or are
+                        // waiting in the asynchronous binding queues.
+                        if (bDynamicSnapshot)
+                        {
+                            const TObjectPtr<UTexture2D>* DayTexture =
+                                DaytimeTextureId.IsEmpty()
+                                    ? nullptr
+                                    : CreatedTextures.Find(DaytimeTextureId);
+                            const TObjectPtr<UTexture2D>* NightTexture =
+                                NighttimeTextureId.IsEmpty()
+                                    ? nullptr
+                                    : CreatedTextures.Find(NighttimeTextureId);
+
+                            const TArray<UMaterialInstanceDynamic*>* PendingDay =
+                                DaytimeTextureId.IsEmpty()
+                                    ? nullptr
+                                    : PendingTextureMaterials.Find(DaytimeTextureId);
+                            const TArray<UMaterialInstanceDynamic*>* PendingNight =
+                                NighttimeTextureId.IsEmpty()
+                                    ? nullptr
+                                    : PendingNightTextureMaterials.Find(NighttimeTextureId);
+
+                            const bool bDayReady =
+                                DayTexture && IsValid(DayTexture->Get());
+                            const bool bNightReady =
+                                NightTexture && IsValid(NightTexture->Get());
+                            const bool bDayQueued =
+                                PendingDay && PendingDay->Contains(MID);
+                            const bool bNightQueued =
+                                PendingNight && PendingNight->Contains(MID);
+
+                            UE_LOG(
+                                LogTemp,
+                                Display,
+                                TEXT("[OpenBVE Dynamic Material] Mesh=%d Slot=%d MID=%s DayId=%s DayReady=%d DayQueued=%d NightId=%s NightReady=%d NightQueued=%d"),
+                                CurrentMeshId,
+                                MaterialIndex,
+                                *MID->GetName(),
+                                DaytimeTextureId.IsEmpty() ? TEXT("<none>") : *DaytimeTextureId,
+                                bDayReady ? 1 : 0,
+                                bDayQueued ? 1 : 0,
+                                NighttimeTextureId.IsEmpty() ? TEXT("<none>") : *NighttimeTextureId,
+                                bNightReady ? 1 : 0,
+                                bNightQueued ? 1 : 0);
+                        }
                     }
                 }
             }
@@ -4252,11 +4300,13 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                     UE_LOG(
                         LogTemp,
                         Display,
-                        TEXT("[OpenBVE Dynamic Instancing] Material slot | Mesh=%d | Slot=%d | Name=%s | Material=%s"),
+                        TEXT("[OpenBVE Dynamic Instancing] Material slot | Mesh=%d | Slot=%d | Name=%s | Material=%s | Class=%s | MID=%d"),
                         CurrentMeshId,
                         MaterialIndex,
                         *SlotName.ToString(),
-                        IsValid(SourceMaterial) ? *SourceMaterial->GetName() : TEXT("<null>"));
+                        IsValid(SourceMaterial) ? *SourceMaterial->GetName() : TEXT("<null>"),
+                        IsValid(SourceMaterial) ? *SourceMaterial->GetClass()->GetName() : TEXT("<null>"),
+                        Cast<UMaterialInstanceDynamic>(SourceMaterial) ? 1 : 0);
                 }
 
                 if (StaticMaterials.Num() == 0)
@@ -4297,6 +4347,33 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                 GroupComponent->SetupAttachment(RootComponent);
                 GroupComponent->RegisterComponent();
                 DynamicInstanceGroups.Add(GroupKey, GroupComponent);
+
+                UE_LOG(
+                    LogTemp,
+                    Display,
+                    TEXT("[OpenBVE Dynamic Instancing] Created ISMC group | Mesh=%d | CarIndex=%d | Component=%s | StaticMesh=%s | MaterialSlots=%d"),
+                    CurrentMeshId,
+                    GroupKey.CarIndex,
+                    *GroupComponent->GetName(),
+                    *DynamicStaticMesh->GetName(),
+                    DynamicStaticMesh->GetStaticMaterials().Num());
+
+                for (int32 SlotIndex = 0;
+                    SlotIndex < DynamicStaticMesh->GetStaticMaterials().Num();
+                    ++SlotIndex)
+                {
+                    UMaterialInterface* GroupMaterial =
+                        GroupComponent->GetMaterial(SlotIndex);
+                    UE_LOG(
+                        LogTemp,
+                        Display,
+                        TEXT("[OpenBVE Dynamic Instancing] ISMC material | Mesh=%d | CarIndex=%d | Slot=%d | Material=%s | Class=%s"),
+                        CurrentMeshId,
+                        GroupKey.CarIndex,
+                        SlotIndex,
+                        IsValid(GroupMaterial) ? *GroupMaterial->GetName() : TEXT("<null>"),
+                        IsValid(GroupMaterial) ? *GroupMaterial->GetClass()->GetName() : TEXT("<null>"));
+                }
             }
             const int32 NewIndex = GroupComponent->AddInstance(FTransform::Identity, false);
             DynamicInstanceLocations.Add(InstanceId, FDynamicInstanceLocation{ GroupKey, NewIndex });
