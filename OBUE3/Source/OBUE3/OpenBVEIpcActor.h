@@ -291,7 +291,7 @@ public:
 
     // Raw car states of other trains, oldest first.
     bool DequeueOtherTrainStates(FString& OutResponse);
-    void PublishMergedDynamicAndTFOSnapshot();
+    void PublishMergedDynamicAndTFOSnapshot(bool bNewDynamic, bool bNewTFO);
 
     // Called by the importer only after the handed-off snapshot revision is fully processed.
     void NotifySnapshotImportComplete(
