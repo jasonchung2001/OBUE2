@@ -63,6 +63,18 @@ namespace OpenBVESimulationHost.Simulation
             }
         }
 
+        public long CopyRawSnapshot(string requestType, System.IO.Stream destination)
+        {
+            if (destination == null)
+                throw new ArgumentNullException(nameof(destination));
+
+            lock (sync)
+            {
+                EnsureConnected();
+                return client.CopyRawResponseTo(requestType, destination);
+            }
+        }
+
         public void Apply(SimulationCommand command)
         {
             if (command == null)
