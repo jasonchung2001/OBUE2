@@ -4034,15 +4034,6 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                 }
                 DynamicStaticMesh->InitResources();
                 DynamicStaticMesh->NeverStream = true;
-                TArray<FStaticMaterial>& StaticMaterials = DynamicStaticMesh->GetStaticMaterials();
-                for (int32 MaterialIndex = 0; MaterialIndex < ProcMesh->GetNumMaterials(); ++MaterialIndex)
-                {
-                    const FName SlotName(*FString::Printf(TEXT("Material_%d"), MaterialIndex));
-                    FStaticMaterial& StaticMaterial = StaticMaterials.AddDefaulted_GetRef();
-                    StaticMaterial.MaterialInterface = ProcMesh->GetMaterial(MaterialIndex);
-                    StaticMaterial.MaterialSlotName = SlotName;
-                    StaticMaterial.ImportedMaterialSlotName = SlotName;
-                }
                 UStaticMesh::FBuildMeshDescriptionsParams BuildParams;
                 BuildParams.bFastBuild = true;
                 BuildParams.bAllowCpuAccess = true;
@@ -4053,6 +4044,42 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                     ProcMesh->DestroyComponent();
                     continue;
                 }
+
+                // BuildFromMeshDescriptions may rebuild the static-mesh material
+                // array from the MeshDescription. Assign the source procedural
+                // materials only after the build so the runtime mesh retains
+                // the actual MIDs (including their asynchronously-bound textures).
+                TArray<FStaticMaterial>& StaticMaterials = DynamicStaticMesh->GetStaticMaterials();
+                StaticMaterials.Reset();
+                const int32 SourceMaterialCount = ProcMesh->GetNumMaterials();
+                for (int32 MaterialIndex = 0; MaterialIndex < SourceMaterialCount; ++MaterialIndex)
+                {
+                    const FName SlotName(*FString::Printf(TEXT("Material_%d"), MaterialIndex));
+                    UMaterialInterface* SourceMaterial = ProcMesh->GetMaterial(MaterialIndex);
+                    FStaticMaterial& StaticMaterial = StaticMaterials.AddDefaulted_GetRef();
+                    StaticMaterial.MaterialInterface = SourceMaterial;
+                    StaticMaterial.MaterialSlotName = SlotName;
+                    StaticMaterial.ImportedMaterialSlotName = SlotName;
+
+                    UE_LOG(
+                        LogTemp,
+                        Display,
+                        TEXT("[OpenBVE Dynamic Instancing] Material slot | Mesh=%d | Slot=%d | Name=%s | Material=%s"),
+                        CurrentMeshId,
+                        MaterialIndex,
+                        *SlotName.ToString(),
+                        IsValid(SourceMaterial) ? *SourceMaterial->GetName() : TEXT("<null>"));
+                }
+
+                if (StaticMaterials.Num() == 0)
+                {
+                    UE_LOG(
+                        LogTemp,
+                        Warning,
+                        TEXT("[OpenBVE Dynamic Instancing] Runtime mesh %d has no material slots after build."),
+                        CurrentMeshId);
+                }
+
                 DynamicStaticMeshesById.Add(CurrentMeshId, DynamicStaticMesh);
                 ProcMesh->DestroyComponent();
                 ProcMesh = nullptr;
