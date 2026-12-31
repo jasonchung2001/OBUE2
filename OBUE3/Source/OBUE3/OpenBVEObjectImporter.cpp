@@ -2827,13 +2827,16 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             bTrainSnapshot ? TrainInstanceMeshIds : DynamicInstanceMeshIds;
         if (bDynamicSnapshot)
         {
-            if (int32* PreviousMeshId = DynamicInstanceMeshIds.Find(InstanceId))
+            double CurrentCarIndex = -1.0;
+            Instance->TryGetNumberField(TEXT("carIndex"), CurrentCarIndex);
+            const FDynamicInstanceLocation* ExistingLocation = DynamicInstanceLocations.Find(InstanceId);
+            const bool bGroupChanged = ExistingLocation &&
+                (ExistingLocation->Group.MeshId != static_cast<int32>(MeshIdNumber) ||
+                 ExistingLocation->Group.CarIndex != static_cast<int32>(CurrentCarIndex));
+            if (bGroupChanged)
             {
-                if (*PreviousMeshId != static_cast<int32>(MeshIdNumber))
-                {
-                    RemoveDynamicInstance(InstanceId);
-                    DynamicInstanceMeshIds.Remove(InstanceId);
-                }
+                RemoveDynamicInstance(InstanceId);
+                DynamicInstanceMeshIds.Remove(InstanceId);
             }
             if (DynamicInstanceLocations.Contains(InstanceId))
             {
@@ -4063,7 +4066,9 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                 UE_LOG(LogTemp, Warning, TEXT("[OpenBVE Dynamic Instancing] Instance %d has no valid carIndex; skipping."), InstanceId);
                 continue;
             }
-            const FDynamicInstanceGroupKey GroupKey{ CurrentMeshId, static_cast<int32>(CarIndexNumber) };
+            FDynamicInstanceGroupKey GroupKey;
+            GroupKey.MeshId = CurrentMeshId;
+            GroupKey.CarIndex = static_cast<int32>(CarIndexNumber);
             UInstancedStaticMeshComponent* GroupComponent = DynamicInstanceGroups.FindRef(GroupKey).Get();
             if (!IsValid(GroupComponent))
             {
