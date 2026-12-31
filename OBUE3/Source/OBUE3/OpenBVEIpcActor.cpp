@@ -165,7 +165,7 @@ public:
     {
 #if PLATFORM_WINDOWS
         FOpenBVEChannelWorker StateWorker(bStopRequested,
-            L"\\\\.\\pipe\\OpenBVE.Unreal.State", "{\"type\":\"getState\"}\n", TEXT("getState"), 0.008,
+            L"\\\\.\\pipe\\OpenBVE.Unreal.State", "{\"type\":\"getTrainState\"}\n", TEXT("getTrainState"), 0.008,
             [this]() { return bInitialSnapshotLoadingComplete.load(std::memory_order_acquire); },
             [this](FString&& Response) { ResponseQueue.Enqueue(MoveTemp(Response)); });
         TUniquePtr<FRunnableThread> StateThread(
@@ -1513,7 +1513,7 @@ bool AOpenBVEIpcActor::ParseStateResponse(
         ResponseStatus
     );
 
-    if (ResponseType != TEXT("state")
+    if (ResponseType != TEXT("trainState")
         || ResponseStatus != TEXT("ok"))
     {
         if (bLogStateResponseDiagnostic)
