@@ -600,6 +600,56 @@ namespace OpenBVEMigration.Communication
             }
         }
 
+        /// <summary>
+        /// Sends a snapshot request and forwards the UTF-8 JSON line directly
+        /// from the OpenBVE pipe to the destination in bounded chunks.
+        /// The destination receives the original line terminator as well.
+        /// </summary>
+        public long CopyRawResponseTo(string type, Stream destination)
+        {
+            if (destination == null)
+                throw new ArgumentNullException(nameof(destination));
+
+            lock (syncLock)
+            {
+                if (!IsConnected)
+                    throw new InvalidOperationException("Not connected to OpenBVE.");
+
+                writer.WriteLine(Serialize(new IpcRequest { Type = type }));
+                writer.Flush();
+
+                // OpenBVE sends exactly one response line per request. No next
+                // response can be present until we send another request, so
+                // reading the BaseStream directly cannot consume a later reply.
+                // Avoid StreamReader.ReadLine(), which allocates the entire JSON.
+                Stream source = pipe;
+                byte[] buffer = new byte[64 * 1024];
+                long totalBytes = 0;
+
+                while (true)
+                {
+                    int read = source.Read(buffer, 0, buffer.Length);
+                    if (read <= 0)
+                    {
+                        DisconnectInternal();
+                        throw new IOException("OpenBVE disconnected while streaming a snapshot.");
+                    }
+
+                    int bytesToWrite = read;
+                    int newlineIndex = Array.IndexOf(buffer, (byte)'\\n', 0, read);
+                    bool complete = newlineIndex >= 0;
+                    if (complete)
+                        bytesToWrite = newlineIndex + 1;
+
+                    destination.Write(buffer, 0, bytesToWrite);
+                    totalBytes += bytesToWrite;
+
+                    if (complete)
+                        return totalBytes;
+                }
+            }
+        }
+
         private IpcResponse SendRequest(IpcRequest request)
         {
             lock (syncLock)
