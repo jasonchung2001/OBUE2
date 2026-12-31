@@ -1522,8 +1522,7 @@ namespace OpenBve
 					SentTrainMeshIds.Clear();
 				}
 
-				StaticObjectSnapshot snapshot =
-					objects.RemoveAll(state => interiorObjects.Contains(state) && !StaticCabObjects.Contains(state));
+				objects.RemoveAll(state => interiorObjects.Contains(state) && !StaticCabObjects.Contains(state));
 				StaticObjectSnapshot snapshot = BuildObjectSnapshot(objects, false, interiorObjects, TrainInstanceIds);
 				snapshot.RouteBrightness = routeBrightness;
 				snapshot.CameraAmbient = CurrentAmbientLight();
