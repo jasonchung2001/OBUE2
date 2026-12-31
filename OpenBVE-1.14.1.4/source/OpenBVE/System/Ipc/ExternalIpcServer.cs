@@ -215,9 +215,24 @@ namespace OpenBve
 
 		private static int NextMeshId = 0;
 
-		// Set true ONLY if the Unreal client keeps mesh definitions cached by meshId.
-		private static readonly bool SendMeshDefinitionsOnce = true;
-		private static readonly HashSet<int> SentMeshIds = new HashSet<int>();
+		// Static mesh definitions are periodically resent because the server cannot
+		// know whether a large snapshot response reached Unreal successfully.
+		private static readonly Dictionary<int, int> SentStaticMeshDefinitionTicks =
+			new Dictionary<int, int>();
+		private const int StaticMeshDefinitionResendMilliseconds = 10000;
+
+		private static bool ShouldSendStaticMeshDefinition(int meshId)
+		{
+			int now = Environment.TickCount;
+			if (SentStaticMeshDefinitionTicks.TryGetValue(meshId, out int lastSent) &&
+				unchecked(now - lastSent) < StaticMeshDefinitionResendMilliseconds)
+			{
+				return false;
+			}
+
+			SentStaticMeshDefinitionTicks[meshId] = now;
+			return true;
+		}
 		// The Unreal importer caches definitions, so train meshes are sent once per connection.
 		private static readonly HashSet<int> SentTrainMeshIds = new HashSet<int>();
 
@@ -2709,11 +2724,11 @@ namespace OpenBve
 					result.ActiveInstanceIds.Add(currentInstanceId);
 					LiveStatic.Add(state);
 
-					// Value: day/night blend and when sent. Resent after 1-2 minutes as a safeguard.
+					// Retry visible instances periodically because a failed pipe write happens after this state is marked sent.
 					int blend = (int)state.DaytimeNighttimeBlend;
 					int now = Environment.TickCount;
 					if (SentStatic.TryGetValue(state, out var sent) && sent.Key == blend &&
-						unchecked(now - sent.Value) < 60000 + currentInstanceId % 60 * 1000)
+						unchecked(now - sent.Value) < 10000 + currentInstanceId % 50 * 100)
 					{
 						continue;
 					}
@@ -2736,7 +2751,7 @@ int meshId;
 						? SentTrainMeshIds.Add(meshId)
 						: ReferenceEquals(stableInstanceIds, DynamicInstanceIds)
 						? SentDynamicMeshIds.Add(meshId)
-						: !SendMeshDefinitionsOnce || SentMeshIds.Add(meshId)))
+						: ShouldSendStaticMeshDefinition(meshId)))
 				{
 					var mesh = prototype.Mesh;
 	var meshData = new StaticMeshData
