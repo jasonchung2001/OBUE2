@@ -255,11 +255,19 @@ public:
 
     TSharedPtr<FString, ESPMode::ThreadSafe> DynamicObjectSnapshotJson;
 
+    TSharedPtr<FString, ESPMode::ThreadSafe> CabObjectSnapshotJson;
+
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "OpenBVE|Objects")
     bool DynamicObjectSnapshotReceived = false;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "OpenBVE|Objects")
     int32 DynamicObjectSnapshotRevision = 0;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "OpenBVE|Objects")
+    bool CabObjectSnapshotReceived = false;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "OpenBVE|Objects")
+    int32 CabObjectSnapshotRevision = 0;
     // Send desired handle positions to OpenBVE.
 
     UFUNCTION(BlueprintCallable, Category = "OpenBVE|Controls")
@@ -285,7 +293,8 @@ public:
     // Called by the importer only after the handed-off snapshot revision is fully processed.
     void NotifySnapshotImportComplete(
         bool bTrainSnapshot,
-        bool bDynamicSnapshot = false);
+        bool bDynamicSnapshot = false,
+        bool bCabSnapshot = false);
 
     // Car-state polling remains disabled until the initial scenery/train
     // snapshots have completed their Unreal-side import.
