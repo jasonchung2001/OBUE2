@@ -4442,7 +4442,10 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                     OtherCarAnchors.Add(CarIndex, Anchor);
                 }
                 if (GroupComponent->GetAttachParent() != Anchor)
-                    GroupComponent->AttachToComponent(Anchor, FAttachmentTransformRules::KeepWorldTransform);
+                {
+                    GroupComponent->AttachToComponent(Anchor, FAttachmentTransformRules::KeepRelativeTransform);
+                    GroupComponent->SetRelativeTransform(FTransform::Identity);
+                }
                 const FTransform Relative = FTransform(DynamicWorld).GetRelativeTransform(*CarAtSnapshot);
                 GroupComponent->UpdateInstanceTransform(Location->InstanceIndex, Relative, false, true, true);
                 continue;
