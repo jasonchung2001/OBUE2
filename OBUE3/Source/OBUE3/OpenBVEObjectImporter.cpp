@@ -2430,16 +2430,40 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         PreparedTextureWaitRevision == CurrentRevision)
     {
         int32 MissingCachedTextureCount = 0;
+        int32 CachedTexturesAwaitingDecode = 0;
+        int32 CachedTexturesAwaitingUnrealCreate = 0;
+
         for (const FString& TextureId : PreparedRequiredTextureIds)
         {
-            if (DecodedTextures.Contains(TextureId) ||
-                FailedTextureIds.Contains(TextureId))
+            if (FailedTextureIds.Contains(TextureId))
             {
                 continue;
             }
 
-            RequestTextureWithRecovery(TextureId);
+            const TObjectPtr<UTexture2D>* CreatedTexture =
+                CreatedTextures.Find(TextureId);
+            const bool bTextureCreated =
+                CreatedTexture && IsValid(CreatedTexture->Get());
+
+            if (bTextureCreated)
+            {
+                continue;
+            }
+
             ++MissingCachedTextureCount;
+
+            if (DecodedTextures.Contains(TextureId))
+            {
+                // Decoded pixels are not sufficient for snapshot import:
+                // materials need a valid Unreal texture object. The texture
+                // creation retry loop in Tick will retry this cached pixel data.
+                ++CachedTexturesAwaitingUnrealCreate;
+            }
+            else
+            {
+                ++CachedTexturesAwaitingDecode;
+                RequestTextureWithRecovery(TextureId);
+            }
         }
 
         if (MissingCachedTextureCount > 0)
@@ -2450,12 +2474,14 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                 UE_LOG(
                     LogTemp,
                     Warning,
-                    TEXT("[OpenBVE Snapshot Wait] Type=%s | Revision=%d | Instances=%d | RequiredTextures=%d | MissingTextures=%d | CachedMeshes=%d | JSONChars=%d"),
+                    TEXT("[OpenBVE Snapshot Wait] Type=%s | Revision=%d | Instances=%d | RequiredTextures=%d | MissingTextures=%d | AwaitingDecode=%d | AwaitingUnrealCreate=%d | CachedMeshes=%d | JSONChars=%d"),
                     bTrainSnapshot ? TEXT("TRAIN") : (bDynamicSnapshot ? TEXT("DYNAMIC") : TEXT("SCENERY")),
                     CurrentRevision,
                     InstanceArray->Num(),
                     PreparedRequiredTextureIds.Num(),
                     MissingCachedTextureCount,
+                    CachedTexturesAwaitingDecode,
+                    CachedTexturesAwaitingUnrealCreate,
                     CachedMeshDefinitions.Num(),
                     CachedSnapshotJsonLength);
                 LastSnapshotWaitDiagnosticSeconds = WaitNow;
