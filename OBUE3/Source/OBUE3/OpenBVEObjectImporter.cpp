@@ -6,6 +6,10 @@
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "ProceduralMeshComponent.h"
+#include "ProceduralMeshConversion.h"
+#include "StaticMeshAttributes.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Dom/JsonObject.h"
@@ -113,6 +117,66 @@ namespace
         }
 
         return true;
+    }
+
+    // OpenBVE car direction/up vectors are not guaranteed to be perfectly
+    // orthogonal (and some snapshots can contain a zero/degenerate up vector).
+    // FRotationMatrix::MakeFromXZ can then produce a non-unit basis, which
+    // triggers FQuat's orthonormal-matrix ensure. Build a valid frame first.
+    static FQuat MakeSafeOpenBVERotation(
+        const FVector& ForwardInput,
+        const FVector& UpInput)
+    {
+        static bool bLoggedInvalidFrame = false;
+
+        FVector X = ForwardInput.GetSafeNormal();
+        bool bInvalidInput = X.IsNearlyZero();
+        if (bInvalidInput)
+        {
+            X = FVector::ForwardVector;
+        }
+
+        FVector Z = UpInput - X * FVector::DotProduct(UpInput, X);
+        Z = Z.GetSafeNormal();
+        if (Z.IsNearlyZero())
+        {
+            bInvalidInput = true;
+            const FVector FallbackAxis =
+                FMath::Abs(X.Z) < 0.9
+                    ? FVector::UpVector
+                    : FVector::RightVector;
+            Z = (FallbackAxis -
+                X * FVector::DotProduct(FallbackAxis, X)).GetSafeNormal();
+        }
+
+        FVector Y = FVector::CrossProduct(Z, X).GetSafeNormal();
+        if (Y.IsNearlyZero())
+        {
+            // Defensive final fallback; X and the selected fallback axis
+            // should make this unreachable, but never pass a degenerate
+            // matrix into FQuat.
+            bInvalidInput = true;
+            X = FVector::ForwardVector;
+            Y = FVector::RightVector;
+            Z = FVector::UpVector;
+        }
+        else
+        {
+            Z = FVector::CrossProduct(X, Y).GetSafeNormal();
+        }
+
+        if (bInvalidInput && !bLoggedInvalidFrame)
+        {
+            bLoggedInvalidFrame = true;
+            UE_LOG(
+                LogTemp,
+                Warning,
+                TEXT("[OpenBVE Transform] Degenerate car orientation vectors; using an orthonormal fallback. Forward=%s Up=%s"),
+                *ForwardInput.ToString(),
+                *UpInput.ToString());
+        }
+
+        return FRotationMatrix::MakeFromXZ(X, Z).ToQuat();
     }
 
     static bool ReadNumberArray(
@@ -824,8 +888,8 @@ FTransform AOpenBVEObjectImporter::OtherCarTransform(
         return FVector(Data[Index]->AsNumber(), Data[Index + 1]->AsNumber(), Data[Index + 2]->AsNumber());
     };
     return FTransform(
-        FRotationMatrix::MakeFromXZ(
-            ConvertOpenBVENormal(Read(First + 4)), ConvertOpenBVENormal(Read(First + 7))).ToQuat(),
+        MakeSafeOpenBVERotation(
+            ConvertOpenBVENormal(Read(First + 4)), ConvertOpenBVENormal(Read(First + 7))),
         ConvertOpenBVEPosition(Read(First + 1)));
 }
 
@@ -919,6 +983,7 @@ void AOpenBVEObjectImporter::UpdateOtherTrains(float DeltaTime)
         }
         Pair.Value->SetWorldTransform(Result);
     }
+    UE_LOG(LogTemp, Display, TEXT("[TFO State] %s"), *Response.Left(300));
 }
 
 void AOpenBVEObjectImporter::Tick(float DeltaTime)
@@ -1080,7 +1145,7 @@ void AOpenBVEObjectImporter::Tick(float DeltaTime)
                 !Forward.IsNearlyZero() && !Up.IsNearlyZero())
             {
                 const FTransform CarTransform(
-                    FRotationMatrix::MakeFromXZ(Forward, Up).ToQuat(),
+                    MakeSafeOpenBVERotation(Forward, Up),
                     ConvertOpenBVEPosition(
                         FVector(Car.WorldX, Car.WorldY, Car.WorldZ)));
 
@@ -1757,6 +1822,17 @@ void AOpenBVEObjectImporter::ClearImportedObjects()
     // in a map but not retained in the corresponding array.
     TSet<UProceduralMeshComponent*> ComponentsToDestroy;
 
+    for (const TPair<FDynamicInstanceGroupKey, TObjectPtr<UInstancedStaticMeshComponent>>& Pair : DynamicInstanceGroups)
+    {
+        if (IsValid(Pair.Value.Get()))
+        {
+            Pair.Value->DestroyComponent();
+        }
+    }
+    DynamicInstanceGroups.Reset();
+    DynamicInstanceLocations.Reset();
+    DynamicStaticMeshesById.Reset();
+
     for (const TObjectPtr<UProceduralMeshComponent>& Component : ImportedComponents)
     {
         if (IsValid(Component.Get()))
@@ -1831,6 +1907,9 @@ void AOpenBVEObjectImporter::ClearImportedObjects()
     ImportedTrainComponents.Reset();
     ImportedDynamicComponents.Reset();
     ImportedDynamicComponentsByInstanceId.Reset();
+    DynamicInstanceLocations.Reset();
+    DynamicInstanceGroups.Reset();
+    DynamicStaticMeshesById.Reset();
     DynamicInstanceMeshIds.Reset();
     TrainInstanceMeshIds.Reset();
     ImportedTrainInteriorComponents.Reset();
@@ -2657,6 +2736,31 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
     TMap<FIntPoint, TObjectPtr<UMaterialInstanceDynamic>>
         SnapshotMaterialCache;
 
+    // Remove one dynamic ISMC instance and repair all shifted indices in its group.
+    auto RemoveDynamicInstance = [this](int32 InstanceId)
+    {
+        const FDynamicInstanceLocation* Location = DynamicInstanceLocations.Find(InstanceId);
+        if (!Location) return;
+        const FDynamicInstanceGroupKey Key = Location->Group;
+        const int32 RemovedIndex = Location->InstanceIndex;
+        UInstancedStaticMeshComponent* Component = DynamicInstanceGroups.FindRef(Key).Get();
+        if (IsValid(Component) && RemovedIndex >= 0 && RemovedIndex < Component->GetInstanceCount())
+        {
+            Component->RemoveInstance(RemovedIndex);
+            for (TPair<int32, FDynamicInstanceLocation>& Pair : DynamicInstanceLocations)
+            {
+                if (Pair.Key != InstanceId && Pair.Value.Group == Key && Pair.Value.InstanceIndex > RemovedIndex)
+                    --Pair.Value.InstanceIndex;
+            }
+            if (Component->GetInstanceCount() == 0)
+            {
+                Component->DestroyComponent();
+                DynamicInstanceGroups.Remove(Key);
+            }
+        }
+        DynamicInstanceLocations.Remove(InstanceId);
+    };
+
     int32 InteriorFieldPresentCount = 0;
     int32 InteriorBoolReadCount = 0;
     int32 InteriorTrueCount = 0;
@@ -2783,7 +2887,26 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         // when the mesh ID changes; a transform-only update would leave stale geometry.
         TMap<int32, int32>& InstanceMeshIds =
             bTrainSnapshot ? TrainInstanceMeshIds : DynamicInstanceMeshIds;
-        if (bDynamicSnapshot || bTrainSnapshot)
+        if (bDynamicSnapshot)
+        {
+            double CurrentCarIndex = -1.0;
+            Instance->TryGetNumberField(TEXT("carIndex"), CurrentCarIndex);
+            const FDynamicInstanceLocation* ExistingLocation = DynamicInstanceLocations.Find(InstanceId);
+            const bool bGroupChanged = ExistingLocation &&
+                (ExistingLocation->Group.MeshId != static_cast<int32>(MeshIdNumber) ||
+                 ExistingLocation->Group.CarIndex != static_cast<int32>(CurrentCarIndex));
+            if (bGroupChanged)
+            {
+                RemoveDynamicInstance(InstanceId);
+                DynamicInstanceMeshIds.Remove(InstanceId);
+            }
+            if (DynamicInstanceLocations.Contains(InstanceId))
+            {
+                ++DebugExistingComponent;
+                continue; // Its car-relative transform is refreshed in the placement pass.
+            }
+        }
+        else if (bTrainSnapshot)
         {
             if (int32* PreviousMeshId = InstanceMeshIds.Find(InstanceId))
             {
@@ -3323,28 +3446,23 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
         TMap<int32, FOpenBVESectionBuildData>& Sections = *CachedSections;
 
-        const double ComponentCreationStartSeconds = FPlatformTime::Seconds();
-        UProceduralMeshComponent* ProcMesh = NewObject<UProceduralMeshComponent>(
-            this,
-            UProceduralMeshComponent::StaticClass(),
-            NAME_None,
-            RF_Transactional);
-
-        if (!ProcMesh)
+        const bool bBuildDynamicStaticMesh = bDynamicSnapshot &&
+            !IsValid(DynamicStaticMeshesById.FindRef(CurrentMeshId).Get());
+        UProceduralMeshComponent* ProcMesh = nullptr;
+        if (!bDynamicSnapshot || bBuildDynamicStaticMesh)
         {
-            continue;
+            const double ComponentCreationStartSeconds = FPlatformTime::Seconds();
+            ProcMesh = NewObject<UProceduralMeshComponent>(this, UProceduralMeshComponent::StaticClass(), NAME_None, RF_Transactional);
+            if (!ProcMesh) continue;
+            ProcMesh->SetupAttachment(RootComponent);
+            ProcMesh->SetMobility(EComponentMobility::Movable);
+            ProcMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            ProcMesh->bUseAsyncCooking = false;
+            ProcMesh->bVisibleInRayTracing = false;
+            ProcMesh->RegisterComponent();
+            ComponentCreationSeconds += FPlatformTime::Seconds() - ComponentCreationStartSeconds;
+            ++NewProceduralComponents;
         }
-
-        ProcMesh->SetupAttachment(RootComponent);
-        ProcMesh->SetMobility(EComponentMobility::Movable);
-        ProcMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        ProcMesh->bUseAsyncCooking = false;
-        // Thousands of sections on a large train crashed the ray tracing renderer.
-        ProcMesh->bVisibleInRayTracing = false;
-        ProcMesh->RegisterComponent();
-        ComponentCreationSeconds +=
-            FPlatformTime::Seconds() - ComponentCreationStartSeconds;
-        ++NewProceduralComponents;
 
         TArray<int32> SortedMaterialIndices;
         Sections.GetKeys(SortedMaterialIndices);
@@ -3356,6 +3474,11 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             if (Section.Triangles.Num() < 3)
             {
                 continue;
+            }
+
+            if (bDynamicSnapshot && !bBuildDynamicStaticMesh)
+            {
+                continue; // The shared static mesh already contains this geometry/material layout.
             }
 
             FString ValidationFailure;
@@ -3725,40 +3848,46 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         static_cast<int32>(FlagsValue),
                         static_cast<int32>(BlendModeValue)
                     );
-                    SnapshotMaterialCache.Add(MaterialKey, MID);
-                }
-
-                // Texture IDs belong to the current snapshot material data. Always
-                // refresh the cached MID, even when its material instance was created
-                // earlier in this snapshot.
-                if (MID)
-                {
-                    if (!DaytimeTextureId.IsEmpty())
+                    if (MaterialObject->TryGetStringField(
+                        TEXT("daytimeTextureId"),
+                        DaytimeTextureId))
                     {
-                        TObjectPtr<UTexture2D>* ExistingTexture =
-                            CreatedTextures.Find(DaytimeTextureId);
+                        if (!DaytimeTextureId.IsEmpty())
+                        {
+                            TObjectPtr<UTexture2D>* ExistingTexture =
+                                CreatedTextures.Find(DaytimeTextureId);
 
-                        if (ExistingTexture && IsValid(ExistingTexture->Get()))
-                        {
-                            MID->SetTextureParameterValue(
-                                TextureParameterName,
-                                ExistingTexture->Get());
-                        }
-                        else
-                        {
-                            PendingTextureMaterials.FindOrAdd(
-                                DaytimeTextureId).AddUnique(MID);
-                        }
-
-                        // Train materials without a separate night texture use
-                        // their daytime texture for the night-blend input as well.
-                        if (bTrainSnapshot)
-                        {
                             if (ExistingTexture && IsValid(ExistingTexture->Get()))
                             {
                                 MID->SetTextureParameterValue(
-                                    NightTextureParameterName,
+                                    TextureParameterName,
                                     ExistingTexture->Get());
+                            }
+                            else
+                            {
+                                PendingTextureMaterials.FindOrAdd(
+                                    DaytimeTextureId).Add(MID);
+                            }
+                        }
+
+                        // A train face without a nighttime texture must use
+                        // its daytime texture for both sides of the night blend.
+                        if (bTrainSnapshot &&
+                            !DaytimeTextureId.IsEmpty())
+                        {
+                            TObjectPtr<UTexture2D>* DayTexture =
+                                CreatedTextures.Find(DaytimeTextureId);
+
+                            if (DayTexture && IsValid(DayTexture->Get()))
+                            {
+                                MID->SetTextureParameterValue(
+                                    NightTextureParameterName,
+                                    DayTexture->Get());
+                                UE_LOG(
+                                    LogTemp,
+                                    Verbose,
+                                    TEXT("[OpenBVE Materials] Applied daytime texture %s as nighttime fallback immediately."),
+                                    *DaytimeTextureId);
                             }
                             else
                             {
@@ -3767,7 +3896,6 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                             }
                         }
                     }
-
                     if (!NighttimeTextureId.IsEmpty() &&
                         !FailedTextureIds.Contains(NighttimeTextureId))
                     {
@@ -3784,66 +3912,11 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         else
                         {
                             PendingNightTextureMaterials.FindOrAdd(
-                                NighttimeTextureId).AddUnique(MID);
+                                NighttimeTextureId).Add(MID);
                         }
                     }
 
-                    // Read back the actual parameter values. A valid texture UObject
-                    // in CreatedTextures does not prove that this MID references it.
-                    UTexture* BoundDayTexture =
-                        MID->K2_GetTextureParameterValue(TextureParameterName);
-                    UTexture* BoundNightTexture =
-                        MID->K2_GetTextureParameterValue(NightTextureParameterName);
-
-                    UTexture* ExpectedDayTexture = nullptr;
-                    if (const TObjectPtr<UTexture2D>* Expected =
-                        CreatedTextures.Find(DaytimeTextureId))
-                    {
-                        ExpectedDayTexture = Expected->Get();
-                    }
-
-                    const FString ExpectedNightId =
-                        !NighttimeTextureId.IsEmpty()
-                            ? NighttimeTextureId
-                            : (bTrainSnapshot ? DaytimeTextureId : FString());
-
-                    UTexture* ExpectedNightTexture = nullptr;
-                    if (!ExpectedNightId.IsEmpty())
-                    {
-                        if (const TObjectPtr<UTexture2D>* Expected =
-                            CreatedTextures.Find(ExpectedNightId))
-                        {
-                            ExpectedNightTexture = Expected->Get();
-                        }
-                    }
-
-                    const TCHAR* DayStatus =
-                        DaytimeTextureId.IsEmpty()
-                            ? TEXT("NO_ID")
-                            : (IsValid(ExpectedDayTexture)
-                                ? (BoundDayTexture == ExpectedDayTexture ? TEXT("MATCH") : TEXT("MISMATCH"))
-                                : TEXT("PENDING"));
-                    const TCHAR* NightStatus =
-                        ExpectedNightId.IsEmpty()
-                            ? TEXT("NO_ID")
-                            : (IsValid(ExpectedNightTexture)
-                                ? (BoundNightTexture == ExpectedNightTexture ? TEXT("MATCH") : TEXT("MISMATCH"))
-                                : TEXT("PENDING"));
-
-                    UE_LOG(
-                        LogTemp,
-                        Display,
-                        TEXT("[OpenBVE Material Binding] Mesh=%d Material=%d MID=%s DayId=%s DayBound=%s DayStatus=%s NightId=%s NightBound=%s NightStatus=%s"),
-                        CurrentMeshId,
-                        MaterialIndex,
-                        *MID->GetName(),
-                        DaytimeTextureId.IsEmpty() ? TEXT("<none>") : *DaytimeTextureId,
-                        IsValid(BoundDayTexture) ? *BoundDayTexture->GetName() : TEXT("<none>"),
-                        DayStatus,
-                        ExpectedNightId.IsEmpty() ? TEXT("<none>") : *ExpectedNightId,
-                        IsValid(BoundNightTexture) ? *BoundNightTexture->GetName() : TEXT("<none>"),
-                        NightStatus);
-                }
+                    SnapshotMaterialCache.Add(MaterialKey, MID);
                 }
                 if (MID)
                 {
@@ -4000,6 +4073,122 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             MaterialSetupSeconds +=
                 FPlatformTime::Seconds() - MaterialSetupStartSeconds;
             ++MaterialSectionsProcessed;
+        }
+
+        if (bDynamicSnapshot)
+        {
+            UStaticMesh* DynamicStaticMesh = DynamicStaticMeshesById.FindRef(CurrentMeshId).Get();
+            if (bBuildDynamicStaticMesh)
+            {
+                if (!IsValid(ProcMesh)) continue;
+                FMeshDescription MeshDescription = BuildMeshDescription(ProcMesh);
+                if (MeshDescription.Polygons().Num() == 0)
+                {
+                    UE_LOG(LogTemp, Error, TEXT("[OpenBVE Dynamic Instancing] Mesh %d produced an empty MeshDescription."), CurrentMeshId);
+                    ProcMesh->DestroyComponent();
+                    continue;
+                }
+                DynamicStaticMesh = NewObject<UStaticMesh>(this, NAME_None, RF_Transient);
+                if (!IsValid(DynamicStaticMesh))
+                {
+                    ProcMesh->DestroyComponent();
+                    continue;
+                }
+                DynamicStaticMesh->InitResources();
+                DynamicStaticMesh->NeverStream = true;
+                UStaticMesh::FBuildMeshDescriptionsParams BuildParams;
+                BuildParams.bFastBuild = true;
+                BuildParams.bAllowCpuAccess = true;
+                // The material slots must exist BEFORE the build. A packaged game's build
+                // looks each polygon group's slot name up in this list (only the editor
+                // adds missing slots itself), and draws unmatched sections with the
+                // default material.
+                FStaticMeshAttributes Attributes(MeshDescription);
+                const auto SlotNames = Attributes.GetPolygonGroupMaterialSlotNames();
+                DynamicStaticMesh->GetStaticMaterials().Reset();
+                for (const FPolygonGroupID Group : MeshDescription.PolygonGroups().GetElementIDs())
+                {
+                    // BuildMeshDescription names each group after its material.
+                    const FName SlotName = SlotNames[Group];
+                    UMaterialInterface* GroupMaterial = nullptr;
+                    for (int32 MaterialIndex = 0; MaterialIndex < ProcMesh->GetNumMaterials(); ++MaterialIndex)
+                    {
+                        UMaterialInterface* Candidate = ProcMesh->GetMaterial(MaterialIndex);
+                        if (Candidate && Candidate->GetFName() == SlotName)
+                        {
+                            GroupMaterial = Candidate;
+                            break;
+                        }
+                    }
+                    if (!GroupMaterial)
+                    {
+                        UE_LOG(LogTemp, Warning, TEXT("[OpenBVE Dynamic Instancing] Mesh %d: no material for slot %s."),
+                            CurrentMeshId, *SlotName.ToString());
+                    }
+
+                    FStaticMaterial& StaticMaterial = DynamicStaticMesh->GetStaticMaterials().AddDefaulted_GetRef();
+                    StaticMaterial.MaterialInterface = GroupMaterial;
+                    StaticMaterial.MaterialSlotName = SlotName;
+                    StaticMaterial.ImportedMaterialSlotName = SlotName;
+                    // Runtime meshes lack the UV density data the editor calculates.
+                    StaticMaterial.UVChannelData.bInitialized = true;
+                    StaticMaterial.UVChannelData.LocalUVDensities[0] = 1.0f;
+                }
+
+                const TArray<const FMeshDescription*> Descriptions = { &MeshDescription };
+                if (!DynamicStaticMesh->BuildFromMeshDescriptions(Descriptions, BuildParams))
+                {
+                    UE_LOG(LogTemp, Error, TEXT("[OpenBVE Dynamic Instancing] Failed to build runtime static mesh %d."), CurrentMeshId);
+                    ProcMesh->DestroyComponent();
+                    continue;
+                }
+
+                const TArray<FStaticMaterial>& StaticMaterials = DynamicStaticMesh->GetStaticMaterials();
+                if (StaticMaterials.Num() == 0)
+                {
+                    UE_LOG(
+                        LogTemp,
+                        Warning,
+                        TEXT("[OpenBVE Dynamic Instancing] Runtime mesh %d has no material slots after build."),
+                        CurrentMeshId);
+                }
+
+                DynamicStaticMeshesById.Add(CurrentMeshId, DynamicStaticMesh);
+                ProcMesh->DestroyComponent();
+                ProcMesh = nullptr;
+                UE_LOG(LogTemp, Display, TEXT("[OpenBVE Dynamic Instancing] Built shared static mesh %d | Sections=%d | Materials=%d"),
+                    CurrentMeshId, Sections.Num(), StaticMaterials.Num());
+            }
+            if (!IsValid(DynamicStaticMesh)) continue;
+
+            double CarIndexNumber = -1.0;
+            Instance->TryGetNumberField(TEXT("carIndex"), CarIndexNumber);
+            // Dynamic scenery (road vehicles, etc.) is not necessarily attached
+            // to another train car. Use INDEX_NONE for world-attached instances;
+            // TFOs retain their per-car grouping.
+            FDynamicInstanceGroupKey GroupKey;
+            GroupKey.MeshId = CurrentMeshId;
+            GroupKey.CarIndex = CarIndexNumber >= 0.0
+                ? static_cast<int32>(CarIndexNumber)
+                : INDEX_NONE;
+            UInstancedStaticMeshComponent* GroupComponent = DynamicInstanceGroups.FindRef(GroupKey).Get();
+            if (!IsValid(GroupComponent))
+            {
+                GroupComponent = NewObject<UInstancedStaticMeshComponent>(this, NAME_None, RF_Transient);
+                if (!IsValid(GroupComponent)) continue;
+                GroupComponent->SetMobility(EComponentMobility::Movable);
+                GroupComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+                GroupComponent->SetStaticMesh(DynamicStaticMesh);
+                GroupComponent->SetupAttachment(RootComponent);
+                GroupComponent->RegisterComponent();
+                DynamicInstanceGroups.Add(GroupKey, GroupComponent);
+            }
+            const int32 NewIndex = GroupComponent->AddInstance(FTransform::Identity, false);
+            DynamicInstanceLocations.Add(InstanceId, FDynamicInstanceLocation{ GroupKey, NewIndex });
+            DynamicInstanceMeshIds.Add(InstanceId, CurrentMeshId);
+            ++DebugCreatedComponent;
+            ++ImportedInstanceCount;
+            continue;
         }
         TArray<double> ModelMatrixValues;
 
@@ -4329,6 +4518,68 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             {
                 continue;
             }
+            if (bDynamicSnapshot)
+            {
+                FDynamicInstanceLocation* Location = DynamicInstanceLocations.Find(static_cast<int32>(Id));
+                if (!Location) continue;
+                UInstancedStaticMeshComponent* GroupComponent = DynamicInstanceGroups.FindRef(Location->Group).Get();
+                if (!IsValid(GroupComponent) || Location->InstanceIndex < 0 || Location->InstanceIndex >= GroupComponent->GetInstanceCount()) continue;
+                FMatrix DynamicSource = FMatrix::Identity;
+                for (int32 Row = 0; Row < 3; ++Row)
+                    for (int32 Column = 0; Column < 3; ++Column)
+                        DynamicSource.M[Row][Column] = (*M)[Row * 4 + Column]->AsNumber();
+                FMatrix DynamicWorld = Axes.GetTransposed() * FlipZ * DynamicSource * FlipZ * Axes;
+                DynamicWorld.SetOrigin(ConvertOpenBVEPosition(FVector((*M)[12]->AsNumber(), (*M)[13]->AsNumber(), -(*M)[14]->AsNumber())));
+                double CarKey = -1.0;
+                (*Item)->TryGetNumberField(TEXT("carIndex"), CarKey);
+                const int32 CarIndex = static_cast<int32>(CarKey);
+                const FTransform* CarAtSnapshot =
+                    CarKey >= 0.0 ? OtherCarsAtSnapshot.Find(CarIndex) : nullptr;
+
+                if (CarAtSnapshot)
+                {
+                    // Train-following objects stay car-relative so the anchor's
+                    // interpolated motion carries the entire instanced group.
+                    USceneComponent* Anchor = OtherCarAnchors.FindRef(CarIndex).Get();
+                    if (!IsValid(Anchor))
+                    {
+                        Anchor = NewObject<USceneComponent>(this);
+                        Anchor->SetMobility(EComponentMobility::Movable);
+                        Anchor->RegisterComponent();
+                        Anchor->SetWorldTransform(*CarAtSnapshot);
+                        OtherCarAnchors.Add(CarIndex, Anchor);
+                    }
+                    if (GroupComponent->GetAttachParent() != Anchor)
+                    {
+                        GroupComponent->AttachToComponent(Anchor, FAttachmentTransformRules::KeepWorldTransform);
+                        GroupComponent->SetRelativeTransform(FTransform::Identity);
+                    }
+
+                    const FTransform Relative =
+                        FTransform(DynamicWorld).GetRelativeTransform(*CarAtSnapshot);
+                    GroupComponent->UpdateInstanceTransform(
+                        Location->InstanceIndex, Relative, false, true, true);
+                }
+                else
+                {
+                    // Ordinary animated scenery has no car anchor. Keep its
+                    // component under the importer root and apply its world
+                    // transform relative to that component.
+                    if (GroupComponent->GetAttachParent() != RootComponent)
+                    {
+                        GroupComponent->AttachToComponent(
+                            RootComponent, FAttachmentTransformRules::KeepWorldTransform);
+                    }
+
+                    const FTransform Relative =
+                        FTransform(DynamicWorld).GetRelativeTransform(
+                            GroupComponent->GetComponentTransform());
+                    GroupComponent->UpdateInstanceTransform(
+                        Location->InstanceIndex, Relative, false, true, true);
+                }
+                continue;
+            }
+
             TObjectPtr<UProceduralMeshComponent>* Found =
                 TargetComponentsByInstanceId.Find(static_cast<int32>(Id));
             if (!Found || !IsValid(Found->Get()))
@@ -4409,9 +4660,9 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             return FVector((*CameraRef)[First]->AsNumber(), (*CameraRef)[First + 1]->AsNumber(), (*CameraRef)[First + 2]->AsNumber());
         };
         const FTransform CameraAtSnapshot(
-            FRotationMatrix::MakeFromXZ(
+            MakeSafeOpenBVERotation(
                 ConvertOpenBVENormal(ReadVector(3)),
-                ConvertOpenBVENormal(ReadVector(6))).ToQuat(),
+                ConvertOpenBVENormal(ReadVector(6))),
             ConvertOpenBVEPosition(ReadVector(0)));
 
         USceneComponent* CameraRoot = InteriorCameraActor->GetRootComponent();
@@ -4440,9 +4691,9 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             return FVector((*Ref)[First]->AsNumber(), (*Ref)[First + 1]->AsNumber(), (*Ref)[First + 2]->AsNumber());
         };
         const FTransform TrainAtSnapshot(
-            FRotationMatrix::MakeFromXZ(
+            MakeSafeOpenBVERotation(
                 ConvertOpenBVENormal(ReadVector(3)),
-                ConvertOpenBVENormal(ReadVector(6))).ToQuat(),
+                ConvertOpenBVENormal(ReadVector(6))),
             ConvertOpenBVEPosition(ReadVector(0)));
 
         // Attach exterior parts too, so they move with the train on every state
@@ -4462,9 +4713,9 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             {
                 const int32 Index = static_cast<int32>((*CarData)[First]->AsNumber());
                 const FTransform AtSnapshot(
-                    FRotationMatrix::MakeFromXZ(
+                    MakeSafeOpenBVERotation(
                         ConvertOpenBVENormal(Read(First + 4)),
-                        ConvertOpenBVENormal(Read(First + 7))).ToQuat(),
+                        ConvertOpenBVENormal(Read(First + 7))),
                     ConvertOpenBVEPosition(Read(First + 1)));
                 CarsAtSnapshot.Add(Index, AtSnapshot);
 
@@ -4519,6 +4770,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         {
             continue;
         }
+        if (bDynamicSnapshot) continue; // Animated objects do not use texture-offset UV mutation.
         TObjectPtr<UProceduralMeshComponent>* Found =
             TargetComponentsByInstanceId.Find(static_cast<int32>(Id));
         if (!Found || !IsValid(Found->Get()))
@@ -4560,7 +4812,12 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
     }
 
     TArray<int32> RemovedInstanceIds;
-    if (bTrainSnapshot)
+    if (bDynamicSnapshot)
+    {
+        for (const TPair<int32, FDynamicInstanceLocation>& Pair : DynamicInstanceLocations)
+            if (!SnapshotInstanceIds.Contains(Pair.Key)) RemovedInstanceIds.Add(Pair.Key);
+    }
+    else if (bTrainSnapshot)
     {
         UE_LOG(
             LogTemp,
@@ -4591,6 +4848,12 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
     for (int32 InstanceId : RemovedInstanceIds)
     {
+        if (bDynamicSnapshot)
+        {
+            RemoveDynamicInstance(InstanceId);
+            DynamicInstanceMeshIds.Remove(InstanceId);
+            continue;
+        }
         TObjectPtr<UProceduralMeshComponent>* Component =
             TargetComponentsByInstanceId.Find(InstanceId);
 
@@ -4623,7 +4886,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         TargetComponentsByInstanceId.Remove(InstanceId);
     }
 
-    ImportedInstanceCount = TargetComponentsByInstanceId.Num();
+    ImportedInstanceCount = bDynamicSnapshot ? DynamicInstanceLocations.Num() : TargetComponentsByInstanceId.Num();
     if (bTrainSnapshot)
     {
         UE_LOG(

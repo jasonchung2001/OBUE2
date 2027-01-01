@@ -4,6 +4,7 @@
 #include "GameFramework/Actor.h"
 #include "Containers/Queue.h"
 #include "HAL/ThreadSafeCounter.h"
+#include "RenderCommandFence.h"
 #include "OpenBVEObjectImporter.generated.h"
 
 class AOpenBVEIpcActor;
@@ -11,14 +12,39 @@ class AOpenBVECameraActor;
 class AOpenBVETrainActor;
 class ASkyLight;
 class UProceduralMeshComponent;
+class UInstancedStaticMeshComponent;
+class UStaticMesh;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
 class FJsonObject;
 
 
+// Reflected key type because it is used by a UPROPERTY TMap.
+USTRUCT()
+struct FDynamicInstanceGroupKey
+{
+    GENERATED_BODY()
+
+    UPROPERTY()
+    int32 MeshId = INDEX_NONE;
+
+    UPROPERTY()
+    int32 CarIndex = INDEX_NONE;
+
+    bool operator==(const FDynamicInstanceGroupKey& Other) const
+    {
+        return MeshId == Other.MeshId && CarIndex == Other.CarIndex;
+    }
+
+    friend uint32 GetTypeHash(const FDynamicInstanceGroupKey& Key)
+    {
+        return HashCombine(GetTypeHash(Key.MeshId), GetTypeHash(Key.CarIndex));
+    }
+};
+
 /**
- * Builds static OpenBVE track objects from the snapshot supplied by AOpenBVEIpcActor.
- * This first importer creates one procedural component per exported instance.
+ * Imports OpenBVE scenery and train geometry, and batches dynamic train objects
+ * into instanced static-mesh components grouped by source mesh and car anchor.
  */
 UCLASS()
 class OBUE3_API AOpenBVEObjectImporter : public AActor
@@ -154,7 +180,7 @@ private:
     int32 CachedDynamicRevision = INDEX_NONE;
     int32 CachedCabRevision = INDEX_NONE;
 
-    
+
 
     void ImportTrainSnapshot();
 
@@ -221,6 +247,10 @@ private:
     UPROPERTY(Transient)
     TMap<FString, TObjectPtr<UTexture2D>> CreatedTextures;
 
+    // UObject validity precedes render-thread resource initialization.
+    TMap<FString, TSharedPtr<FRenderCommandFence>> TextureResourceFences;
+    bool IsTextureResourceReady(const FString& TextureId) const;
+
     UTexture2D* CreateTextureFromPixels(
         const FString& TextureId,
         const FOpenBVETexturePixels& Pixels);
@@ -228,6 +258,8 @@ private:
     // Texture request lifecycle: requests are retried if no response arrives,
     // and permanently failed IDs are allowed to import without their texture.
     TMap<FString, double> TextureRequestLastSentSeconds;
+    // Retry transient UTexture2D creation failures from already-decoded pixel data.
+    TMap<FString, double> TextureCreateRetryLastAttemptSeconds;
     TMap<FString, int32> TextureRequestAttempts;
     TSet<FString> TextureRequestsRequirePixels;
     TSet<FString> FallbackTextureRequestedIds;
@@ -251,7 +283,7 @@ private:
 
     TMap<int32, TObjectPtr<UProceduralMeshComponent>> ImportedComponentsByInstanceId;
 
-    
+
     // Train objects
     UPROPERTY(Transient)
     TArray<TObjectPtr<UProceduralMeshComponent>> ImportedTrainComponents;
@@ -277,6 +309,24 @@ private:
     TMap<int32, TObjectPtr<UProceduralMeshComponent>> ImportedDynamicComponentsByInstanceId;
     TMap<int32, int32> DynamicInstanceMeshIds;
     TMap<int32, int32> TrainInstanceMeshIds;
+
+    struct FDynamicInstanceLocation
+    {
+        FDynamicInstanceGroupKey Group;
+        int32 InstanceIndex = INDEX_NONE;
+    };
+
+    UPROPERTY(Transient)
+    TMap<int32, TObjectPtr<UStaticMesh>> DynamicStaticMeshesById;
+
+    // Mesh IDs whose source geometry cannot produce a runtime static mesh.
+    // Cache failures so unchanged dynamic snapshots do not rebuild them every tick.
+    TSet<int32> FailedDynamicStaticMeshIds;
+
+    UPROPERTY(Transient)
+    TMap<FDynamicInstanceGroupKey, TObjectPtr<UInstancedStaticMeshComponent>> DynamicInstanceGroups;
+
+    TMap<int32, FDynamicInstanceLocation> DynamicInstanceLocations;
 
     // One moving anchor per car; that car's parts are attached to it.
     UPROPERTY(Transient)

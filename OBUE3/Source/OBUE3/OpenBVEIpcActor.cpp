@@ -608,6 +608,7 @@ public:
         
 
         TextureRequestsQueuedCount.fetch_add(1, std::memory_order_relaxed);
+        UE_LOG(LogTemp, Display, TEXT("[OpenBVE Texture Timeline] IPC_QUEUE UTC=%.6f ID=%s IncludePixels=%d"), FPlatformTime::Seconds(), *TextureId, bIncludePixels ? 1 : 0);
         TextureRequestQueue.Enqueue(Request);
     }
     void QueueSetHandles(
@@ -1211,7 +1212,7 @@ void AOpenBVEIpcActor::NotifySnapshotImportComplete(
 
     UE_LOG(LogTemp, Verbose,
         TEXT("[OpenBVE IPC] %s snapshot import completed; next refresh may be requested."),
-        bCabSnapshot ? TEXT("Cab") : (bTrainSnapshot ? TEXT("Train") :
+        bCabSnapshot ? TEXT("Cab") : bTrainSnapshot ? TEXT("Train") :
             (bDynamicSnapshot ? TEXT("Dynamic") : TEXT("Scenery")));
 }
 

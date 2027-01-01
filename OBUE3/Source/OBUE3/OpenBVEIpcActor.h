@@ -254,6 +254,8 @@ public:
     int32 TrainObjectSnapshotRevision = 0;
 
     TSharedPtr<FString, ESPMode::ThreadSafe> DynamicObjectSnapshotJson;
+    TSharedPtr<FString, ESPMode::ThreadSafe> LatestDynamicObjectSnapshotJson;
+    TSharedPtr<FString, ESPMode::ThreadSafe> LatestTFOObjectSnapshotJson;
 
     TSharedPtr<FString, ESPMode::ThreadSafe> CabObjectSnapshotJson;
 
@@ -289,6 +291,7 @@ public:
 
     // Raw car states of other trains, oldest first.
     bool DequeueOtherTrainStates(FString& OutResponse);
+    void PublishMergedDynamicAndTFOSnapshot(bool bNewDynamic, bool bNewTFO);
 
     // Called by the importer only after the handed-off snapshot revision is fully processed.
     void NotifySnapshotImportComplete(
