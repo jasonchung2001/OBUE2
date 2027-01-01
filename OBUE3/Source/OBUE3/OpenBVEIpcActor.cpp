@@ -138,6 +138,7 @@ public:
         HANDLE Pipe = INVALID_HANDLE_VALUE;
         double ReportStart = FPlatformTime::Seconds();
         double Slowest = 0.0;
+        double LastFailureLog = 0.0;
         int32 Count = 0;
 
         while (!bStop)
@@ -153,6 +154,15 @@ public:
                     GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
                 if (Pipe == INVALID_HANDLE_VALUE)
                 {
+                    const double Now = FPlatformTime::Seconds();
+                    if (FCString::Stricmp(Label, TEXT("getTFOObjectSnapshot")) == 0 &&
+                        Now - LastFailureLog >= 5.0)
+                    {
+                        UE_LOG(LogTemp, Warning,
+                            TEXT("[OpenBVE TFO IPC] Pipe connection failed | WinError=%lu"),
+                            GetLastError());
+                        LastFailureLog = Now;
+                    }
                     FPlatformProcess::Sleep(0.5f);
                     continue;
                 }
@@ -162,10 +172,52 @@ public:
             FString Response;
             if (!Exchange(Pipe, Response))
             {
+                const DWORD PipeError = GetLastError();
+                const double FailureNow = FPlatformTime::Seconds();
+                if (FCString::Stricmp(Label, TEXT("getTFOObjectSnapshot")) == 0 &&
+                    FailureNow - LastFailureLog >= 5.0)
+                {
+                    UE_LOG(LogTemp, Warning,
+                        TEXT("[OpenBVE TFO IPC] Request/response frame failed | WinError=%lu"),
+                        PipeError);
+                    LastFailureLog = FailureNow;
+                }
                 CloseHandle(Pipe);
                 Pipe = INVALID_HANDLE_VALUE;
                 FPlatformProcess::Sleep(0.1f);
                 continue;
+            }
+            if (FCString::Stricmp(Label, TEXT("getTFOObjectSnapshot")) == 0)
+            {
+                TSharedPtr<FJsonObject> TfoRoot;
+                const TSharedRef<TJsonReader<>> TfoReader = TJsonReaderFactory<>::Create(Response);
+                FString TfoType, TfoStatus, TfoMessage;
+                int32 TfoInstances = -1, TfoMeshes = -1;
+                if (FJsonSerializer::Deserialize(TfoReader, TfoRoot) && TfoRoot.IsValid())
+                {
+                    TfoRoot->TryGetStringField(TEXT("type"), TfoType);
+                    TfoRoot->TryGetStringField(TEXT("status"), TfoStatus);
+                    TfoRoot->TryGetStringField(TEXT("message"), TfoMessage);
+                    const TSharedPtr<FJsonObject>* TfoData = nullptr;
+                    if (TfoRoot->TryGetObjectField(TEXT("dynamicObjects"), TfoData) &&
+                        TfoData && TfoData->IsValid())
+                    {
+                        const TArray<TSharedPtr<FJsonValue>>* Values = nullptr;
+                        if ((*TfoData)->TryGetArrayField(TEXT("instances"), Values) && Values)
+                            TfoInstances = Values->Num();
+                        if ((*TfoData)->TryGetArrayField(TEXT("meshDefinitions"), Values) && Values)
+                            TfoMeshes = Values->Num();
+                    }
+                    UE_LOG(LogTemp, Display,
+                        TEXT("[OpenBVE TFO IPC] Response received | Type=%s | Status=%s | Instances=%d | Meshes=%d | Characters=%d | Message=%s"),
+                        *TfoType, *TfoStatus, TfoInstances, TfoMeshes, Response.Len(), *TfoMessage);
+                }
+                else
+                {
+                    UE_LOG(LogTemp, Error,
+                        TEXT("[OpenBVE TFO IPC] Invalid JSON response | Characters=%d | Prefix=%s"),
+                        Response.Len(), *Response.Left(600));
+                }
             }
             OnResponse(MoveTemp(Response));
 
