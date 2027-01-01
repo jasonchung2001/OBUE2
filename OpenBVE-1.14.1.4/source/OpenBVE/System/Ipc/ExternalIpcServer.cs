@@ -194,7 +194,18 @@ namespace OpenBve
 			// Queue TFO definitions before visibility filtering, then prepare only a
 			// small number per frame. RegisterTexture may decode/copy pixel data, so
 			// doing every newly discovered prototype in one frame caused spawn stalls.
-			foreach (ObjectState state in TFOObjectCar.Keys.Concat(visibleDynamicObjects ?? Enumerable.Empty<ObjectState>()))
+			// TFOObjectCar contains every component on every other train, including
+			// thousands of objects far outside the current view. Preparing all of
+			// them at spawn time creates a large mesh/texture backlog and delays
+			// visible objects. Queue TFO prototypes only when at least one instance
+			// is currently visible; newly visible instances will enqueue their
+			// prototypes on the next snapshot request.
+			IEnumerable<ObjectState> visibleTFOObjects =
+				TFOObjectCar.Keys.Where(state =>
+					state != null &&
+					Program.Renderer.VisibleObjects.Objects.ContainsKey(state));
+
+			foreach (ObjectState state in visibleTFOObjects.Concat(visibleDynamicObjects ?? Enumerable.Empty<ObjectState>()))
 			{
 				StaticObject prototype = state?.Prototype;
 				if (prototype == null || prototype.Mesh == null ||
