@@ -118,7 +118,7 @@ namespace OpenBve
 				.Where(t => t != null && t.Cars != null && t != TrainManagerBase.PlayerTrain);
 		}
 
-		private static void RefreshOtherTrainObjectMaps()
+		private static void RefreshOtherTrainObjectMaps(IEnumerable<ObjectState> visibleDynamicObjects = null)
 		{
 			TrainObjectCar.Clear();
 			OtherStaticParts.Clear();
@@ -155,12 +155,23 @@ namespace OpenBve
 				}
 			}
 
-			var activeTFOMeshes = new HashSet<StaticObject>(TFOObjectCar.Keys
+			// Share one mesh/texture preparation pipeline between TFO parts and
+			// visible animated scenery. Keep already-cached dynamic prototypes while
+			// they remain registered with the renderer, even when temporarily off-screen.
+			var activeSceneryMeshes = new HashSet<StaticObject>(TFOObjectCar.Keys
 				.Where(state => state != null && state.Prototype != null && state.Prototype.Mesh != null)
 				.Select(state => state.Prototype));
+			if (Program.Renderer != null && Program.Renderer.DynamicObjectStates != null)
+			{
+				foreach (ObjectState state in Program.Renderer.DynamicObjectStates)
+				{
+					if (state?.Prototype != null && state.Prototype.Mesh != null)
+						activeSceneryMeshes.Add(state.Prototype);
+				}
+			}
 			foreach (StaticObject cachedPrototype in TFOMeshDefinitionCache.Keys.ToList())
 			{
-				if (!activeTFOMeshes.Contains(cachedPrototype))
+				if (!activeSceneryMeshes.Contains(cachedPrototype))
 				{
 					TFOMeshDefinitionCache.Remove(cachedPrototype);
 					TFOPendingTextureCounts.Remove(cachedPrototype);
@@ -171,7 +182,7 @@ namespace OpenBve
 			if (PendingTFOTextures.Count > 0)
 			{
 				var activeTextureJobs = PendingTFOTextures
-					.Where(job => job != null && job.Prototype != null && activeTFOMeshes.Contains(job.Prototype))
+					.Where(job => job != null && job.Prototype != null && activeSceneryMeshes.Contains(job.Prototype))
 					.ToList();
 				PendingTFOTextures.Clear();
 				foreach (PendingTFOTextureRegistration job in activeTextureJobs)
@@ -183,7 +194,7 @@ namespace OpenBve
 			// Queue TFO definitions before visibility filtering, then prepare only a
 			// small number per frame. RegisterTexture may decode/copy pixel data, so
 			// doing every newly discovered prototype in one frame caused spawn stalls.
-			foreach (ObjectState state in TFOObjectCar.Keys)
+			foreach (ObjectState state in TFOObjectCar.Keys.Concat(visibleDynamicObjects ?? Enumerable.Empty<ObjectState>()))
 			{
 				StaticObject prototype = state?.Prototype;
 				if (prototype == null || prototype.Mesh == null ||
@@ -203,7 +214,7 @@ namespace OpenBve
 				StaticObject prototype = PendingTFOMeshDefinitions.Dequeue();
 				QueuedTFOMeshDefinitions.Remove(prototype);
 				if (prototype == null || prototype.Mesh == null ||
-					!activeTFOMeshes.Contains(prototype) || TFOMeshDefinitionCache.ContainsKey(prototype))
+					!activeSceneryMeshes.Contains(prototype) || TFOMeshDefinitionCache.ContainsKey(prototype))
 				{
 					continue;
 				}
@@ -218,7 +229,7 @@ namespace OpenBve
 				TFOMeshDefinitionCache.Add(prototype, BuildTFOMeshDefinition(prototype, meshId, true));
 				meshClock.Stop();
 				preparedThisFrame++;
-				LogTFOIpc("Mesh pre-cache | MeshId=" + meshId +
+				LogTFOIpc("Scenery mesh pre-cache | MeshId=" + meshId +
 					" | Vertices=" + prototype.Mesh.Vertices.Length +
 					" | Faces=" + prototype.Mesh.Faces.Length +
 					" | ElapsedMs=" + meshClock.Elapsed.TotalMilliseconds.ToString("F2"));
@@ -226,7 +237,7 @@ namespace OpenBve
 			preparationClock.Stop();
 			if (preparedThisFrame > 0)
 			{
-				LogTFOIpc("Mesh pre-cache frame | Prepared=" + preparedThisFrame +
+				LogTFOIpc("Scenery mesh pre-cache frame | Prepared=" + preparedThisFrame +
 					" | Pending=" + PendingTFOMeshDefinitions.Count +
 					" | ElapsedMs=" + preparationClock.Elapsed.TotalMilliseconds.ToString("F2"));
 			}
@@ -236,7 +247,7 @@ namespace OpenBve
 			while (texturesRegistered < TFOTextureRegistrationBudgetPerUpdate && PendingTFOTextures.Count > 0)
 			{
 				PendingTFOTextureRegistration pending = PendingTFOTextures.Dequeue();
-				if (pending == null || pending.Prototype == null || !activeTFOMeshes.Contains(pending.Prototype)) continue;
+				if (pending == null || pending.Prototype == null || !activeSceneryMeshes.Contains(pending.Prototype)) continue;
 				var registrationClock = System.Diagnostics.Stopwatch.StartNew();
 				string textureId = RegisterTexture(pending.Texture);
 				registrationClock.Stop();
@@ -249,14 +260,14 @@ namespace OpenBve
 					else TFOPendingTextureCounts[pending.Prototype] = remaining;
 				}
 				texturesRegistered++;
-				LogTFOIpc("Texture pre-cache | MeshId=" + (MeshIds.TryGetValue(pending.Prototype, out int textureMeshId) ? textureMeshId : -1) +
+				LogTFOIpc("Scenery texture pre-cache | MeshId=" + (MeshIds.TryGetValue(pending.Prototype, out int textureMeshId) ? textureMeshId : -1) +
 					" | Kind=" + (pending.IsNighttime ? "Night" : "Day") +
 					" | Size=" + pending.Texture.Size.X + "x" + pending.Texture.Size.Y +
 					" | TextureId=" + (textureId ?? "<null>") +
 					" | ElapsedMs=" + registrationClock.Elapsed.TotalMilliseconds.ToString("F2"));
 			}
 			textureClock.Stop();
-			if (texturesRegistered > 0) LogTFOIpc("Texture pre-cache update | Registered=" + texturesRegistered + " | Pending=" + PendingTFOTextures.Count + " | ElapsedMs=" + textureClock.Elapsed.TotalMilliseconds.ToString("F2"));
+			if (texturesRegistered > 0) LogTFOIpc("Scenery texture pre-cache update | Registered=" + texturesRegistered + " | Pending=" + PendingTFOTextures.Count + " | ElapsedMs=" + textureClock.Elapsed.TotalMilliseconds.ToString("F2"));
 		}
 
 		private static int OtherCarKey(CarBase car)
@@ -1672,7 +1683,7 @@ namespace OpenBve
 				}
 
 				// Refresh car ownership and static/animated classification for AI trains and TFOs.
-				RefreshOtherTrainObjectMaps();
+				RefreshOtherTrainObjectMaps(visibleDynamicObjects);
 				visibleDynamicObjects.RemoveAll(state => TFOObjectCar.ContainsKey(state));
 
 				// Forget parts that left view, so they are sent again when they return.
@@ -3021,9 +3032,13 @@ namespace OpenBve
 					}
 					result.ActiveInstanceIds.Add(currentInstanceId);
 					bool isTFO = ReferenceEquals(stableInstanceIds, TFOInstanceIds);
-					if (isTFO && (state.Prototype == null || !TFOMeshDefinitionCache.ContainsKey(state.Prototype) || TFOPendingTextureCounts.ContainsKey(state.Prototype)))
+					bool isDynamicScenery = ReferenceEquals(stableInstanceIds, DynamicInstanceIds);
+					if ((isTFO || isDynamicScenery) &&
+						(state.Prototype == null || !TFOMeshDefinitionCache.ContainsKey(state.Prototype) ||
+						 TFOPendingTextureCounts.ContainsKey(state.Prototype)))
 					{
-						// Do not mark an instance unchanged until its mesh definition is ready.
+						// Do not mark an instance unchanged until its shared mesh/texture
+						// preparation has completed.
 						continue;
 					}
 					if (SceneryUnchanged(state, currentInstanceId, isTFO))
@@ -3062,11 +3077,14 @@ int meshId;
 				}
 
 				bool isTFOInstance = ReferenceEquals(stableInstanceIds, TFOInstanceIds);
-				StaticMeshData cachedTFOMesh = null;
-				if (isTFOInstance && (!TFOMeshDefinitionCache.TryGetValue(prototype, out cachedTFOMesh) || TFOPendingTextureCounts.ContainsKey(prototype)))
+				bool isDynamicSceneryInstance = ReferenceEquals(stableInstanceIds, DynamicInstanceIds);
+				bool usesPreparedSceneryMesh = isTFOInstance || isDynamicSceneryInstance;
+				StaticMeshData cachedSceneryMesh = null;
+				if (usesPreparedSceneryMesh &&
+					(!TFOMeshDefinitionCache.TryGetValue(prototype, out cachedSceneryMesh) ||
+					 TFOPendingTextureCounts.ContainsKey(prototype)))
 				{
-					// Its definition is still being prepared incrementally. Do not send
-					// an instance whose mesh has not yet been exported to Unreal.
+					// Do not send an instance until its mesh and texture IDs are ready.
 					continue;
 				}
 
@@ -3080,9 +3098,9 @@ int meshId;
 							? ShouldSendTFOMeshDefinition(meshId)
 							: ShouldSendStaticMeshDefinition(meshId)))
 				{
-					if (isTFOInstance)
+					if (usesPreparedSceneryMesh)
 					{
-						result.MeshDefinitions.Add(cachedTFOMesh);
+						result.MeshDefinitions.Add(cachedSceneryMesh);
 					}
 					else
 					{
