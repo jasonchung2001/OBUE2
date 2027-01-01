@@ -220,9 +220,9 @@ namespace OpenBve
 
 			int texturesRegistered = 0;
 			var textureClock = System.Diagnostics.Stopwatch.StartNew();
-			while (texturesRegistered < TFOTexureRegistrationBudgetPerUpdate && PendingTFOTexures.Count > 0)
+			while (texturesRegistered < TFOTextureRegistrationBudgetPerUpdate && PendingTFOTextures.Count > 0)
 			{
-				PendingTFOTexureRegistration pending = PendingTFOTexures.Dequeue();
+				PendingTFOTextureRegistration pending = PendingTFOTextures.Dequeue();
 				if (pending == null || pending.Prototype == null || !activeTFOMeshes.Contains(pending.Prototype)) continue;
 				var registrationClock = System.Diagnostics.Stopwatch.StartNew();
 				string textureId = RegisterTexture(pending.Texture);
@@ -243,7 +243,7 @@ namespace OpenBve
 					" | ElapsedMs=" + registrationClock.Elapsed.TotalMilliseconds.ToString("F2"));
 			}
 			textureClock.Stop();
-			if (texturesRegistered > 0) LogTFOIpc("Texture pre-cache update | Registered=" + texturesRegistered + " | Pending=" + PendingTFOTexures.Count + " | ElapsedMs=" + textureClock.Elapsed.TotalMilliseconds.ToString("F2"));
+			if (texturesRegistered > 0) LogTFOIpc("Texture pre-cache update | Registered=" + texturesRegistered + " | Pending=" + PendingTFOTextures.Count + " | ElapsedMs=" + textureClock.Elapsed.TotalMilliseconds.ToString("F2"));
 		}
 
 		private static int OtherCarKey(CarBase car)
@@ -365,9 +365,9 @@ namespace OpenBve
 		private static readonly Queue<StaticObject> PendingTFOMeshDefinitions = new Queue<StaticObject>();
 		private static readonly HashSet<StaticObject> QueuedTFOMeshDefinitions = new HashSet<StaticObject>();
 		private const int TFOMeshPreparationBudgetPerFrame = 1;
-		private const int TFOTexureRegistrationBudgetPerUpdate = 1;
+		private const int TFOTextureRegistrationBudgetPerUpdate = 1;
 
-		private sealed class PendingTFOTexureRegistration
+		private sealed class PendingTFOTextureRegistration
 		{
 			public StaticObject Prototype;
 			public Texture Texture;
@@ -375,8 +375,8 @@ namespace OpenBve
 			public bool IsNighttime;
 		}
 
-		private static readonly Queue<PendingTFOTexureRegistration> PendingTFOTexures =
-			new Queue<PendingTFOTexureRegistration>();
+		private static readonly Queue<PendingTFOTextureRegistration> PendingTFOTextures =
+			new Queue<PendingTFOTextureRegistration>();
 		private static readonly Dictionary<StaticObject, int> TFOPendingTextureCounts =
 			new Dictionary<StaticObject, int>();
 
@@ -3195,12 +3195,12 @@ IsInterior =
 					int pendingCount = 0;
 					if (material.DaytimeTexture != null)
 					{
-						PendingTFOTexures.Enqueue(new PendingTFOTexureRegistration { Prototype = prototype, Texture = material.DaytimeTexture, Material = materialData, IsNighttime = false });
+						PendingTFOTextures.Enqueue(new PendingTFOTextureRegistration { Prototype = prototype, Texture = material.DaytimeTexture, Material = materialData, IsNighttime = false });
 						pendingCount++;
 					}
 					if (material.NighttimeTexture != null)
 					{
-						PendingTFOTexures.Enqueue(new PendingTFOTexureRegistration { Prototype = prototype, Texture = material.NighttimeTexture, Material = materialData, IsNighttime = true });
+						PendingTFOTextures.Enqueue(new PendingTFOTextureRegistration { Prototype = prototype, Texture = material.NighttimeTexture, Material = materialData, IsNighttime = true });
 						pendingCount++;
 					}
 					if (pendingCount > 0)
@@ -3237,7 +3237,7 @@ IsInterior =
 			TFOMeshDefinitionCache.Clear();
 			PendingTFOMeshDefinitions.Clear();
 			QueuedTFOMeshDefinitions.Clear();
-			PendingTFOTexures.Clear();
+			PendingTFOTextures.Clear();
 			TFOPendingTextureCounts.Clear();
 			StaticInstanceIds.Clear();
 			NextStaticInstanceId = 0;
