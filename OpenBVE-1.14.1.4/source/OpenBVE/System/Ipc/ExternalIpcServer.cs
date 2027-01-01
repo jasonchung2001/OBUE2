@@ -1588,6 +1588,7 @@ namespace OpenBve
 							bool measureSnapshot =
 								request != null &&
 								(request.Type == "getStaticObjectSnapshot" ||
+								 request.Type == "getStaticObjectStateUpdates" ||
 								 request.Type == "getTrainObjectSnapshot" ||
 								 request.Type == "getDynamicObjectSnapshot" ||
 								 request.Type == "getCabObjectSnapshot" ||
