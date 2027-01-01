@@ -3575,6 +3575,7 @@ namespace OpenBve
 			TFOPendingTextureCounts.Clear();
 			StaticInstanceIds.Clear();
 			NextStaticInstanceId = 0;
+			StaticLifecycle.Clear();
 			DynamicInstanceIds.Clear();
 			NextDynamicInstanceId = 1000000;
 			TrainInstanceIds.Clear();
