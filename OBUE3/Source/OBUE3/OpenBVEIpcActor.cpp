@@ -1222,26 +1222,32 @@ void AOpenBVEIpcActor::PublishMergedDynamicAndTFOSnapshot(bool bNewDynamic, bool
     {
         const TSharedRef<TJsonReader<>> Reader =
             TJsonReaderFactory<>::Create(*LatestDynamicObjectSnapshotJson);
+        const TSharedPtr<FJsonObject>* DynamicDataField = nullptr;
         if (!FJsonSerializer::Deserialize(Reader, DynamicRoot) || !DynamicRoot.IsValid() ||
-            !DynamicRoot->TryGetObjectField(TEXT("dynamicObjects"), DynamicData) || !DynamicData.IsValid())
+            !DynamicRoot->TryGetObjectField(TEXT("dynamicObjects"), DynamicDataField) ||
+            DynamicDataField == nullptr || !DynamicDataField->IsValid())
         {
             UE_LOG(LogTemp, Error,
                 TEXT("[OpenBVE IPC] Could not parse dynamic scenery snapshot; leaving its request pending."));
             return;
         }
+        DynamicData = *DynamicDataField;
     }
 
     if (bHasTFO)
     {
         const TSharedRef<TJsonReader<>> Reader =
             TJsonReaderFactory<>::Create(*LatestTFOObjectSnapshotJson);
+        const TSharedPtr<FJsonObject>* TFODataField = nullptr;
         if (!FJsonSerializer::Deserialize(Reader, TFORoot) || !TFORoot.IsValid() ||
-            !TFORoot->TryGetObjectField(TEXT("dynamicObjects"), TFOData) || !TFOData.IsValid())
+            !TFORoot->TryGetObjectField(TEXT("dynamicObjects"), TFODataField) ||
+            TFODataField == nullptr || !TFODataField->IsValid())
         {
             UE_LOG(LogTemp, Error,
                 TEXT("[OpenBVE IPC] Could not parse TFO snapshot; leaving its request pending."));
             return;
         }
+        TFOData = *TFODataField;
     }
 
     // Use the dynamic response as the envelope when available. If TFO arrives
