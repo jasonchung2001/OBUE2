@@ -234,6 +234,7 @@ public:
     std::atomic<bool> bStaticPending{ false };
     std::atomic<bool> bTrainPending{ false };
     std::atomic<bool> bDynamicPending{ false };
+    std::atomic<bool> bTFOPending{ false };
     std::atomic<bool> bCabPending{ false };
 
 
@@ -260,6 +261,19 @@ public:
             });
         TUniquePtr<FRunnableThread> DynamicThread(
             FRunnableThread::Create(&DynamicWorker, TEXT("OpenBVEDynamicWorker")));
+
+        FOpenBVEChannelWorker TFOWorker(bStopRequested,
+            L"\\\\.\\pipe\\OpenBVE.Unreal.TFO", "{\"type\":\"getTFOObjectSnapshot\"}\n",
+            TEXT("getTFOObjectSnapshot"), 1.0 / 60.0,
+            [this]() { return bInitialSnapshotLoadingComplete.load(std::memory_order_acquire) && !bTFOPending; },
+            [this](FString&& Response)
+            {
+                bTFOPending = true;
+                TFOObjectSnapshotQueue.Enqueue(
+                    MakeShared<FString, ESPMode::ThreadSafe>(MoveTemp(Response)));
+            });
+        TUniquePtr<FRunnableThread> TFOThread(
+            FRunnableThread::Create(&TFOWorker, TEXT("OpenBVETFOWorker")));
 
         FOpenBVEChannelWorker TrainWorker(bStopRequested,
             L"\\\\.\\pipe\\OpenBVE.Unreal.Train", "{\"type\":\"getTrainObjectSnapshot\"}\n",
@@ -700,6 +714,11 @@ public:
         return DynamicObjectSnapshotQueue.Dequeue(OutResponse);
     }
 
+    bool DequeueTFOObjectSnapshot(TSharedPtr<FString, ESPMode::ThreadSafe>& OutResponse)
+    {
+        return TFOObjectSnapshotQueue.Dequeue(OutResponse);
+    }
+
     bool DequeueCabObjectSnapshot(TSharedPtr<FString, ESPMode::ThreadSafe>& OutResponse)
     {
         return CabObjectSnapshotQueue.Dequeue(OutResponse);
@@ -774,6 +793,7 @@ private:
     TQueue<TSharedPtr<FString, ESPMode::ThreadSafe>, EQueueMode::Mpsc> StaticObjectSnapshotQueue;
     TQueue<TSharedPtr<FString, ESPMode::ThreadSafe>, EQueueMode::Mpsc> TrainObjectSnapshotQueue;
     TQueue<TSharedPtr<FString, ESPMode::ThreadSafe>, EQueueMode::Mpsc> DynamicObjectSnapshotQueue;
+    TQueue<TSharedPtr<FString, ESPMode::ThreadSafe>, EQueueMode::Mpsc> TFOObjectSnapshotQueue;
     TQueue<TSharedPtr<FString, ESPMode::ThreadSafe>, EQueueMode::Mpsc> CabObjectSnapshotQueue;
 
     TQueue<FString, EQueueMode::Mpsc> TextureRequestQueue;
@@ -985,14 +1005,29 @@ void AOpenBVEIpcActor::Tick(float DeltaTime)
         ++SnapshotHandoffs;
     }
 
+    bool bNewDynamicSnapshot = false;
     TSharedPtr<FString, ESPMode::ThreadSafe> DynamicSnapshotResponse;
     while (Worker->DequeueDynamicObjectSnapshot(DynamicSnapshotResponse))
     {
         DynamicObjectSnapshotCharacters += DynamicSnapshotResponse.IsValid() ? DynamicSnapshotResponse->Len() : 0;
-        DynamicObjectSnapshotJson = MoveTemp(DynamicSnapshotResponse);
-        DynamicObjectSnapshotReceived = DynamicObjectSnapshotJson.IsValid();
-        ++DynamicObjectSnapshotRevision;
+        LatestDynamicObjectSnapshotJson = MoveTemp(DynamicSnapshotResponse);
+        bNewDynamicSnapshot = LatestDynamicObjectSnapshotJson.IsValid();
         ++SnapshotHandoffs;
+    }
+
+    bool bNewTFOSnapshot = false;
+    TSharedPtr<FString, ESPMode::ThreadSafe> TFOSnapshotResponse;
+    while (Worker->DequeueTFOObjectSnapshot(TFOSnapshotResponse))
+    {
+        SnapshotCharactersHandedOff += TFOSnapshotResponse.IsValid() ? TFOSnapshotResponse->Len() : 0;
+        LatestTFOObjectSnapshotJson = MoveTemp(TFOSnapshotResponse);
+        bNewTFOSnapshot = LatestTFOObjectSnapshotJson.IsValid();
+        ++SnapshotHandoffs;
+    }
+
+    if (bNewDynamicSnapshot || bNewTFOSnapshot)
+    {
+        PublishMergedDynamicAndTFOSnapshot(bNewDynamicSnapshot, bNewTFOSnapshot);
     }
 
     TSharedPtr<FString, ESPMode::ThreadSafe> CabSnapshotResponse;
@@ -1109,6 +1144,104 @@ void AOpenBVEIpcActor::RequestTexture(
     Worker->QueueGetTexture(TextureId, bIncludePixels);
 }
 
+void AOpenBVEIpcActor::PublishMergedDynamicAndTFOSnapshot(bool bNewDynamic, bool bNewTFO)
+{
+    if (!LatestDynamicObjectSnapshotJson.IsValid() ||
+        !LatestTFOObjectSnapshotJson.IsValid())
+    {
+        UE_LOG(LogTemp, Verbose,
+            TEXT("[OpenBVE IPC] Waiting for both dynamic scenery and TFO snapshots before publishing merged instances."));
+        return;
+    }
+
+    TSharedPtr<FJsonObject> DynamicRoot;
+    TSharedPtr<FJsonObject> TFORoot;
+    const TSharedRef<TJsonReader<>> DynamicReader =
+        TJsonReaderFactory<>::Create(*LatestDynamicObjectSnapshotJson);
+    const TSharedRef<TJsonReader<>> TFOReader =
+        TJsonReaderFactory<>::Create(*LatestTFOObjectSnapshotJson);
+    if (!FJsonSerializer::Deserialize(DynamicReader, DynamicRoot) ||
+        !DynamicRoot.IsValid() ||
+        !FJsonSerializer::Deserialize(TFOReader, TFORoot) ||
+        !TFORoot.IsValid())
+    {
+        UE_LOG(LogTemp, Error,
+            TEXT("[OpenBVE IPC] Could not parse dynamic/TFO snapshot while merging them."));
+        return;
+    }
+
+    const TSharedPtr<FJsonObject> DynamicData = DynamicRoot->GetObjectField(TEXT("dynamicObjects"));
+    const TSharedPtr<FJsonObject> TFOData = TFORoot->GetObjectField(TEXT("dynamicObjects"));
+    if (!DynamicData.IsValid() || !TFOData.IsValid())
+    {
+        UE_LOG(LogTemp, Warning,
+            TEXT("[OpenBVE IPC] Dynamic/TFO response is missing its dynamicObjects payload."));
+        return;
+    }
+
+    auto AppendArrayField = [](const TSharedPtr<FJsonObject>& Destination,
+        const TSharedPtr<FJsonObject>& Source, const TCHAR* Field)
+    {
+        const TArray<TSharedPtr<FJsonValue>>* SourceValues = nullptr;
+        if (!Source->TryGetArrayField(Field, SourceValues) || !SourceValues)
+        {
+            return;
+        }
+        TArray<TSharedPtr<FJsonValue>> Combined;
+        const TArray<TSharedPtr<FJsonValue>>* ExistingValues = nullptr;
+        if (Destination->TryGetArrayField(Field, ExistingValues) && ExistingValues)
+        {
+            Combined = *ExistingValues;
+        }
+        Combined.Append(*SourceValues);
+        Destination->SetArrayField(Field, MoveTemp(Combined));
+    };
+
+    TSharedPtr<FJsonObject> MergedData = MakeShared<FJsonObject>();
+    AppendArrayField(MergedData, DynamicData, TEXT("meshDefinitions"));
+    AppendArrayField(MergedData, TFOData, TEXT("meshDefinitions"));
+    AppendArrayField(MergedData, DynamicData, TEXT("instances"));
+    AppendArrayField(MergedData, TFOData, TEXT("instances"));
+    AppendArrayField(MergedData, DynamicData, TEXT("activeInstanceIds"));
+    AppendArrayField(MergedData, TFOData, TEXT("activeInstanceIds"));
+
+    const TArray<TSharedPtr<FJsonValue>>* CarTransforms = nullptr;
+    if (TFOData->TryGetArrayField(TEXT("carTransforms"), CarTransforms) && CarTransforms)
+    {
+        MergedData->SetArrayField(TEXT("carTransforms"), *CarTransforms);
+    }
+    else
+    {
+        AppendArrayField(MergedData, DynamicData, TEXT("carTransforms"));
+    }
+
+    DynamicRoot->SetStringField(TEXT("type"), TEXT("dynamicObjectSnapshot"));
+    DynamicRoot->SetObjectField(TEXT("dynamicObjects"), MergedData);
+
+    FString MergedJson;
+    const TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&MergedJson);
+    if (!FJsonSerializer::Serialize(DynamicRoot.ToSharedRef(), Writer))
+    {
+        UE_LOG(LogTemp, Error, TEXT("[OpenBVE IPC] Failed to serialize merged dynamic/TFO snapshot."));
+        return;
+    }
+
+    DynamicObjectSnapshotJson =
+        MakeShared<FString, ESPMode::ThreadSafe>(MoveTemp(MergedJson));
+    DynamicObjectSnapshotReceived = true;
+    ++DynamicObjectSnapshotRevision;
+
+    const TArray<TSharedPtr<FJsonValue>>* DynamicInstances = nullptr;
+    const TArray<TSharedPtr<FJsonValue>>* TFOInstances = nullptr;
+    const int32 DynamicCount = DynamicData->TryGetArrayField(TEXT("instances"), DynamicInstances) && DynamicInstances
+        ? DynamicInstances->Num() : 0;
+    const int32 TFOCount = TFOData->TryGetArrayField(TEXT("instances"), TFOInstances) && TFOInstances
+        ? TFOInstances->Num() : 0;
+    UE_LOG(LogTemp, Display,
+        TEXT("[OpenBVE IPC] Published merged dynamic/TFO snapshot | Dynamic=%d | TFO=%d | Revision=%d | JSON=%d chars"),
+        DynamicCount, TFOCount, DynamicObjectSnapshotRevision, DynamicObjectSnapshotJson->Len());
+}
+
 void AOpenBVEIpcActor::NotifySnapshotImportComplete(
     bool bTrainSnapshot,
     bool bDynamicSnapshot,
@@ -1130,6 +1263,7 @@ void AOpenBVEIpcActor::NotifySnapshotImportComplete(
     else if (bDynamicSnapshot)
     {
         Worker->bDynamicPending.store(false, std::memory_order_release);
+        Worker->bTFOPending.store(false, std::memory_order_release);
     }
     else
     {
