@@ -83,6 +83,18 @@ namespace OpenBVESimulationHost
                     cabThread.IsBackground = true;
                     cabThread.Start();
 
+                    // Other AI trains and Track Following Objects publish their
+                    // live car transforms on a dedicated channel.
+                    var othersThread = new Thread(() =>
+                    {
+                        using (var othersAdapter = new OpenBveSimulationAdapter("OpenBVE.Simulation.Others"))
+                        {
+                            new NamedPipeHost(pipeName + ".Others", othersAdapter).Run(shutdown.Token);
+                        }
+                    });
+                    othersThread.IsBackground = true;
+                    othersThread.Start();
+
                     host.Run(shutdown.Token);
                 }
             }
