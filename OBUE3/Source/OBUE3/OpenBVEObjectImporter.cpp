@@ -1,6 +1,7 @@
 #include "OpenBVEObjectImporter.h"
 
 #include "OpenBVEIpcActor.h"
+#include "OpenBVEMeshStore.h"
 #include "OpenBVECameraActor.h"
 #include "OpenBVETrainActor.h"
 #include "EngineUtils.h"
@@ -2115,6 +2116,10 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                 const bool bParseSucceeded =
                     FJsonSerializer::Deserialize(Reader, ParsedRoot) &&
                     ParsedRoot.IsValid();
+                if (bParseSucceeded)
+                {
+                    OpenBVEMeshStore::ExpandInstances(ParsedRoot);
+                }
 
                 const double JsonParseMs =
                     (FPlatformTime::Seconds() - JsonParseStartSeconds) * 1000.0;
@@ -3201,56 +3206,36 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
             const double GeometryConversionStartSeconds = FPlatformTime::Seconds();
             TArray<TArray<double>> SourceVertices;
 
-            const TArray<TSharedPtr<FJsonValue>>* VertexArray =
-                GetArrayField(Mesh, TEXT("vertices"));
-
-            if (!VertexArray)
+            const auto Geometry = OpenBVEMeshStore::Find(CurrentMeshId);
+            if (!Geometry.IsValid())
             {
+                UE_LOG(LogTemp, Warning, TEXT("[OpenBVE Mesh] No geometry received for mesh %d."), CurrentMeshId);
                 continue;
             }
+            OpenBVEMeshStore::FReader Reader(Geometry->GetData(), Geometry->Num());
 
-            for (const TSharedPtr<FJsonValue>& VertexValue : *VertexArray)
+            const int32 VertexCount = Reader.ReadCount(5 * sizeof(float));
+            SourceVertices.Reserve(VertexCount);
+            for (int32 VertexIndex = 0; VertexIndex < VertexCount; ++VertexIndex)
             {
                 TArray<double> Vertex;
-
-                if (!ReadNumberArrayValue(VertexValue, Vertex))
+                Vertex.SetNumUninitialized(5);
+                for (double& Value : Vertex)
                 {
-                    Vertex.Reset();
+                    Value = Reader.Read<float>();
                 }
-
                 SourceVertices.Add(MoveTemp(Vertex));
             }
 
-            const TArray<TSharedPtr<FJsonValue>>* FaceArray =
-                GetArrayField(Mesh, TEXT("faces"));
-
-            if (!FaceArray)
-            {
-                continue;
-            }
+            const int32 FaceCount = Reader.ReadCount(3 * sizeof(int32));
 
             TMap<int32, FOpenBVESectionBuildData> Sections;
 
-            for (const TSharedPtr<FJsonValue>& FaceValue : *FaceArray)
+            for (int32 FaceIndex = 0; FaceIndex < FaceCount && Reader.bOk; ++FaceIndex)
             {
-                if (!FaceValue.IsValid() || FaceValue->Type != EJson::Object)
-                {
-                    continue;
-                }
-
-                TSharedPtr<FJsonObject> Face = FaceValue->AsObject();
-                double MaterialIndexNumber = 0.0;
-                Face->TryGetNumberField(TEXT("materialIndex"), MaterialIndexNumber);
-                const int32 MaterialIndex = static_cast<int32>(MaterialIndexNumber);
-
-                const TArray<TSharedPtr<FJsonValue>>* FaceVertices =
-                    GetArrayField(Face, TEXT("vertices"));
-                if (!FaceVertices || FaceVertices->Num() < 3)
-                {
-                    continue;
-                }
-
-                FOpenBVESectionBuildData& Section = Sections.FindOrAdd(MaterialIndex);
+                const int32 MaterialIndex = Reader.Read<int32>();
+                const int32 FaceFlags = Reader.Read<int32>();
+                const int32 SentCorners = Reader.ReadCount(sizeof(int32) + 3 * sizeof(float));
 
                 struct FCorner
                 {
@@ -3258,42 +3243,25 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                     FVector Normal = FVector::UpVector;
                 };
                 TArray<FCorner> Corners;
+                Corners.Reserve(SentCorners);
 
-                for (const TSharedPtr<FJsonValue>& CornerValue : *FaceVertices)
+                for (int32 CornerIndex = 0; CornerIndex < SentCorners; ++CornerIndex)
                 {
-                    if (!CornerValue.IsValid() || CornerValue->Type != EJson::Object)
-                    {
-                        continue;
-                    }
-
-                    TSharedPtr<FJsonObject> CornerObject = CornerValue->AsObject();
-                    double IndexNumber = INDEX_NONE;
-                    CornerObject->TryGetNumberField(TEXT("index"), IndexNumber);
-
-                    const TArray<TSharedPtr<FJsonValue>>* NormalArray =
-                        GetArrayField(CornerObject, TEXT("normal"));
-
-                    FVector Normal = FVector::UpVector;
-                    if (NormalArray && NormalArray->Num() >= 3 &&
-                        (*NormalArray)[0].IsValid() &&
-                        (*NormalArray)[1].IsValid() &&
-                        (*NormalArray)[2].IsValid())
-                    {
-                        Normal = FVector(
-                            (*NormalArray)[0]->AsNumber(),
-                            (*NormalArray)[1]->AsNumber(),
-                            (*NormalArray)[2]->AsNumber());
-                    }
-
-                    Corners.Add({ static_cast<int32>(IndexNumber), Normal });
+                    const int32 Index = Reader.Read<int32>();
+                    const float X = Reader.Read<float>();
+                    const float Y = Reader.Read<float>();
+                    const float Z = Reader.Read<float>();
+                    Corners.Add({ Index, FVector(X, Y, Z) });
                 }
 
-                // OpenBVE serializes FaceFlags on every face. Interpret the
-                // topology from those flags rather than guessing from corner count.
+                if (SentCorners < 3)
+                {
+                    continue;
+                }
+
+                FOpenBVESectionBuildData& Section = Sections.FindOrAdd(MaterialIndex);
+
                 // FaceTypeMask = 7; Face2Mask = 8 in OpenBVE's FaceFlags enum.
-                double FaceFlagsNumber = 0.0;
-                Face->TryGetNumberField(TEXT("flags"), FaceFlagsNumber);
-                const int32 FaceFlags = static_cast<int32>(FaceFlagsNumber);
                 const int32 FaceType = FaceFlags & 7;
                 const bool bTwoSided = (FaceFlags & 8) != 0;
 

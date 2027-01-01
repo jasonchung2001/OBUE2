@@ -1,4 +1,5 @@
 #include "OpenBVEIpcActor.h"
+#include "OpenBVEMeshStore.h"
 
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonReader.h"
@@ -20,6 +21,104 @@
 // ============================================================
 // Background IPC worker
 // ============================================================
+
+#if PLATFORM_WINDOWS
+// Response frame: payload length (4 bytes, little-endian), type (1 byte), payload.
+// Reads one whole frame into OutPayload (no terminator added).
+static bool ReadOpenBVEFrame(HANDLE Pipe, TArray<char>& OutPayload, double TimeoutSeconds,
+    TFunctionRef<bool()> ShouldStop, bool* bOutTimedOut = nullptr)
+{
+    constexpr uint32 MaxPayloadBytes = 256u * 1024u * 1024u;
+    const double Deadline = FPlatformTime::Seconds() + TimeoutSeconds;
+
+    auto ReadExact = [&](char* Destination, uint32 Count)
+    {
+        uint32 Done = 0;
+        while (Done < Count)
+        {
+            if (ShouldStop())
+            {
+                return false;
+            }
+            if (FPlatformTime::Seconds() >= Deadline)
+            {
+                if (bOutTimedOut)
+                {
+                    *bOutTimedOut = true;
+                }
+                return false;
+            }
+            DWORD Available = 0;
+            if (!PeekNamedPipe(Pipe, nullptr, 0, nullptr, &Available, nullptr))
+            {
+                return false;
+            }
+            if (Available == 0)
+            {
+                // A timed sleep can last far longer than 1 ms, so only yield mid-frame.
+                FPlatformProcess::Sleep(Done > 0 ? 0.0f : 0.001f);
+                continue;
+            }
+            DWORD Read = 0;
+            const DWORD Wanted = FMath::Min<DWORD>(Available, Count - Done);
+            if (!ReadFile(Pipe, Destination + Done, Wanted, &Read, nullptr) || Read == 0)
+            {
+                return false;
+            }
+            Done += Read;
+        }
+        return true;
+    };
+
+    uint8 Header[5];
+    if (!ReadExact(reinterpret_cast<char*>(Header), 5))
+    {
+        return false;
+    }
+    const uint32 Length = uint32(Header[0]) | uint32(Header[1]) << 8 |
+        uint32(Header[2]) << 16 | uint32(Header[3]) << 24;
+    if (Length > MaxPayloadBytes || (Header[4] != 1 /* JSON */ && Header[4] != 2 /* JSON + meshes */))
+    {
+        UE_LOG(LogTemp, Error, TEXT("[OpenBVE IPC] Bad frame header (length %u, type %d)."), Length, int32(Header[4]));
+        return false;
+    }
+    OutPayload.SetNumUninitialized(static_cast<int32>(Length));
+    if (Length > 0 && !ReadExact(OutPayload.GetData(), Length))
+    {
+        return false;
+    }
+    if (Header[4] == 1)
+    {
+        return true;
+    }
+
+    // Store the meshes, then hand on the JSON alone.
+    OpenBVEMeshStore::FReader Reader(
+        reinterpret_cast<const uint8*>(OutPayload.GetData()), OutPayload.Num());
+    const int32 JsonLength = Reader.ReadCount(1);
+    const int32 JsonStart = Reader.Offset;
+    Reader.Offset += JsonLength;
+    const int32 MeshCount = Reader.ReadCount(8);
+    for (int32 Mesh = 0; Mesh < MeshCount && Reader.bOk; ++Mesh)
+    {
+        const int32 MeshId = Reader.Read<int32>();
+        const int32 Size = Reader.ReadCount(1);
+        if (Reader.bOk)
+        {
+            OpenBVEMeshStore::Put(MeshId, Reader.Data + Reader.Offset, Size);
+            Reader.Offset += Size;
+        }
+    }
+    if (!Reader.bOk)
+    {
+        UE_LOG(LogTemp, Error, TEXT("[OpenBVE IPC] Bad mesh section (%u bytes)."), Length);
+        return false;
+    }
+    FMemory::Memmove(OutPayload.GetData(), OutPayload.GetData() + JsonStart, JsonLength);
+    OutPayload.SetNum(JsonLength);
+    return true;
+}
+#endif
 
 #if PLATFORM_WINDOWS
 // Repeats one request on its own pipe, so other transfers never delay it.
@@ -101,35 +200,13 @@ private:
         }
 
         TArray<char> Bytes;
-        const double Deadline = FPlatformTime::Seconds() + 15.0;
-        while (!bStop && FPlatformTime::Seconds() < Deadline)
+        if (!ReadOpenBVEFrame(Pipe, Bytes, 15.0, [this]() { return bool(bStop); }))
         {
-            DWORD Available = 0;
-            if (!PeekNamedPipe(Pipe, nullptr, 0, nullptr, &Available, nullptr))
-            {
-                return false;
-            }
-            if (Available == 0)
-            {
-                FPlatformProcess::Sleep(0.001f);
-                continue;
-            }
-            char Buffer[16 * 1024];
-            DWORD Read = 0;
-            if (!ReadFile(Pipe, Buffer, FMath::Min<DWORD>(Available, sizeof(Buffer)), &Read, nullptr) || Read == 0)
-            {
-                return false;
-            }
-            Bytes.Append(Buffer, Read);
-            if (Bytes.Last() == '\n')
-            {
-                Bytes.Add('\0');
-                OutResponse = UTF8_TO_TCHAR(Bytes.GetData());
-                OutResponse.TrimEndInline();
-                return true;
-            }
+            return false;
         }
-        return false;
+        Bytes.Add('\0');
+        OutResponse = UTF8_TO_TCHAR(Bytes.GetData());
+        return true;
     }
 
     FThreadSafeBool& bStop;
@@ -268,41 +345,12 @@ public:
                         &Written, nullptr) && Written == RequestLength)
                     {
                         TArray<char> StateBytes;
-                        const double StateDeadline =
-                            FPlatformTime::Seconds() + 10.0;
-                        while (!bStopRequested &&
-                            FPlatformTime::Seconds() < StateDeadline)
+                        if (ReadOpenBVEFrame(StatePipe, StateBytes, 10.0,
+                            [this]() { return bool(bStopRequested); }))
                         {
-                            DWORD Available = 0;
-                            if (!PeekNamedPipe(StatePipe, nullptr, 0, nullptr,
-                                &Available, nullptr))
-                            {
-                                break;
-                            }
-                            if (Available == 0)
-                            {
-                                FPlatformProcess::Sleep(0.001f);
-                                continue;
-                            }
-
-                            char Buffer[16 * 1024];
-                            DWORD BytesRead = 0;
-                            if (!ReadFile(StatePipe, Buffer,
-                                FMath::Min<DWORD>(Available, sizeof(Buffer)),
-                                &BytesRead, nullptr) || BytesRead == 0)
-                            {
-                                break;
-                            }
-
-                            StateBytes.Append(Buffer, BytesRead);
-                            if (StateBytes.Last() == '\n')
-                            {
-                                StateBytes.Add('\0');
-                                StateResponse = UTF8_TO_TCHAR(StateBytes.GetData());
-                                StateResponse.TrimEndInline();
-                                bStateRequestSucceeded = true;
-                                break;
-                            }
+                            StateBytes.Add('\0');
+                            StateResponse = UTF8_TO_TCHAR(StateBytes.GetData());
+                            bStateRequestSucceeded = true;
                         }
                     }
                     CloseHandle(StatePipe);
@@ -784,144 +832,22 @@ private:
         }
 
         TArray<char> Response;
-        Response.Reserve(64 * 1024);
-
-        // Snapshot responses can be large, but an incomplete response must not
-        // block the sole IPC worker indefinitely.
-        constexpr int32 MaxResponseBytes = 64 * 1024 * 1024;
         const double ResponseStartSeconds = FPlatformTime::Seconds();
-        bool bReceivedNewline = false;
         bool bTimedOut = false;
-        bool bPipeError = false;
 
-        while (!bStopRequested && Response.Num() < MaxResponseBytes)
-        {
-            if (FPlatformTime::Seconds() - ResponseStartSeconds >= ResponseTimeoutSeconds)
-            {
-                bTimedOut = true;
-                break;
-            }
-
-            DWORD AvailableBytes = 0;
-
-            BOOL PeekResult = PeekNamedPipe(
-                PipeHandle,
-                nullptr,
-                0,
-                nullptr,
-                &AvailableBytes,
-                nullptr
-            );
-
-            if (!PeekResult)
-            {
-                const DWORD ErrorCode = GetLastError();
-                if (!bStopRequested)
-                {
-                    UE_LOG(LogTemp, Error,
-                        TEXT("[OpenBVE IPC] PeekNamedPipe failed. Error: %lu | Received bytes: %d"),
-                        ErrorCode, Response.Num());
-                }
-                bPipeError = true;
-                break;
-            }
-
-            if (AvailableBytes == 0)
-            {
-                if (FPlatformTime::Seconds() - ResponseStartSeconds >= ResponseTimeoutSeconds)
-                {
-                    bTimedOut = true;
-                    break;
-                }
-                // Yield only while a response is arriving; a timed sleep can be much longer than 1 ms.
-                FPlatformProcess::Sleep(Response.Num() > 0 ? 0.0f : 0.001f);
-                continue;
-            }
-
-            char Buffer[64 * 1024];
-
-            const DWORD RemainingBytes =
-                static_cast<DWORD>(MaxResponseBytes - Response.Num());
-
-            const DWORD BytesToRead =
-                FMath::Min(
-                    AvailableBytes,
-                    FMath::Min(
-                        static_cast<DWORD>(sizeof(Buffer)),
-                        RemainingBytes
-                    )
-                );
-
-            DWORD BytesRead = 0;
-
-            BOOL ReadResult = ReadFile(
-                PipeHandle,
-                Buffer,
-                BytesToRead,
-                &BytesRead,
-                nullptr
-            );
-
-            if (!ReadResult || BytesRead == 0)
-            {
-                const DWORD ErrorCode = GetLastError();
-                if (!bStopRequested)
-                {
-                    UE_LOG(LogTemp, Error,
-                        TEXT("[OpenBVE IPC] ReadFile failed. Error: %lu | Received bytes: %d"),
-                        ErrorCode, Response.Num());
-                }
-                bPipeError = true;
-                break;
-            }
-
-            int32 NewlineIndex = INDEX_NONE;
-
-            for (DWORD i = 0; i < BytesRead; i++)
-            {
-                if (Buffer[i] == '\n')
-                {
-                    NewlineIndex = static_cast<int32>(i);
-                    break;
-                }
-            }
-
-            const int32 BytesToAppend =
-                NewlineIndex == INDEX_NONE
-                ? static_cast<int32>(BytesRead)
-                : NewlineIndex;
-
-            Response.Append(Buffer, BytesToAppend);
-
-            if (NewlineIndex != INDEX_NONE)
-            {
-                bReceivedNewline = true;
-                break;
-            }
-        }
-        if (bStopRequested)
+        if (!ReadOpenBVEFrame(PipeHandle, Response, ResponseTimeoutSeconds,
+            [this]() { return bool(bStopRequested); }, &bTimedOut))
         {
             // Intentional shutdown is not a transport failure.
-            return false;
-        }
-
-        if (!bReceivedNewline)
-        {
-            if (bTimedOut)
+            if (!bStopRequested)
             {
                 UE_LOG(LogTemp, Error,
-                    TEXT("[OpenBVE IPC] Response timeout after %.1f seconds. Bytes received: %d | Request: %s"),
-                    ResponseTimeoutSeconds, Response.Num(), UTF8_TO_TCHAR(Request));
-            }
-            else if (!bPipeError)
-            {
-                UE_LOG(LogTemp, Error,
-                    TEXT("[OpenBVE IPC] Response exceeded %d-byte limit without newline."),
-                    MaxResponseBytes);
+                    TEXT("[OpenBVE IPC] %s after %.1f seconds. Request: %s"),
+                    bTimedOut ? TEXT("Response timeout") : TEXT("Response failed"),
+                    FPlatformTime::Seconds() - ResponseStartSeconds, UTF8_TO_TCHAR(Request));
             }
             return false;
         }
-
 
         {
             struct FRequestStats { int32 Count = 0; double Ms = 0.0; int64 Bytes = 0; };
