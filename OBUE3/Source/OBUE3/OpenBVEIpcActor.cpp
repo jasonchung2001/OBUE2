@@ -1146,7 +1146,10 @@ void AOpenBVEIpcActor::RequestTexture(
 
 void AOpenBVEIpcActor::PublishMergedDynamicAndTFOSnapshot(bool bNewDynamic, bool bNewTFO)
 {
-    if (!LatestDynamicObjectSnapshotJson.IsValid() ||
+    bPendingDynamicMerge |= bNewDynamic;
+    bPendingTFOMerge |= bNewTFO;
+    if (!bPendingDynamicMerge || !bPendingTFOMerge ||
+        !LatestDynamicObjectSnapshotJson.IsValid() ||
         !LatestTFOObjectSnapshotJson.IsValid())
     {
         UE_LOG(LogTemp, Verbose,
@@ -1237,9 +1240,12 @@ void AOpenBVEIpcActor::PublishMergedDynamicAndTFOSnapshot(bool bNewDynamic, bool
         ? DynamicInstances->Num() : 0;
     const int32 TFOCount = TFOData->TryGetArrayField(TEXT("instances"), TFOInstances) && TFOInstances
         ? TFOInstances->Num() : 0;
+    bPendingDynamicMerge = false;
+    bPendingTFOMerge = false;
     UE_LOG(LogTemp, Display,
-        TEXT("[OpenBVE IPC] Published merged dynamic/TFO snapshot | Dynamic=%d | TFO=%d | Revision=%d | JSON=%d chars"),
-        DynamicCount, TFOCount, DynamicObjectSnapshotRevision, DynamicObjectSnapshotJson->Len());
+        TEXT("[OpenBVE IPC] Published merged dynamic/TFO snapshot | Dynamic=%d | TFO=%d | NewDynamic=%d | NewTFO=%d | Revision=%d | JSON=%d chars"),
+        DynamicCount, TFOCount, bNewDynamic ? 1 : 0, bNewTFO ? 1 : 0,
+        DynamicObjectSnapshotRevision, DynamicObjectSnapshotJson->Len());
 }
 
 void AOpenBVEIpcActor::NotifySnapshotImportComplete(
