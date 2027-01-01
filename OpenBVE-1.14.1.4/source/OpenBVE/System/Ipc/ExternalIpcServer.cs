@@ -3042,6 +3042,66 @@ IsInterior =
            return result;
        }
 
+		private static StaticMeshData BuildTFOMeshDefinition(StaticObject prototype, int meshId)
+		{
+			var mesh = prototype.Mesh;
+			var meshData = new StaticMeshData
+			{
+				MeshId = meshId,
+				Vertices = new List<double[]>(),
+				Faces = new List<StaticFaceData>(),
+				Materials = new List<StaticMaterialData>()
+			};
+
+			foreach (var vertex in mesh.Vertices)
+			{
+				meshData.Vertices.Add(new[]
+				{
+					Trim(vertex.Coordinates.X), Trim(vertex.Coordinates.Y), Trim(vertex.Coordinates.Z),
+					Trim(vertex.TextureCoordinates.X), Trim(vertex.TextureCoordinates.Y)
+				});
+			}
+
+			foreach (var face in mesh.Faces)
+			{
+				var faceData = new StaticFaceData
+				{
+					MaterialIndex = face.Material,
+					Flags = (int)face.Flags,
+					Vertices = new List<StaticFaceVertexData>()
+				};
+				foreach (var faceVertex in face.Vertices)
+				{
+					faceData.Vertices.Add(new StaticFaceVertexData
+					{
+						Index = faceVertex.Index,
+						Normal = new[] { Trim(faceVertex.Normal.X), Trim(faceVertex.Normal.Y), Trim(faceVertex.Normal.Z) }
+					});
+				}
+				meshData.Faces.Add(faceData);
+			}
+
+			foreach (var material in mesh.Materials)
+			{
+				meshData.Materials.Add(new StaticMaterialData
+				{
+					Color = new[] { (int)material.Color.R, (int)material.Color.G, (int)material.Color.B, (int)material.Color.A },
+					EmissiveColor = new[] { (int)material.EmissiveColor.R, (int)material.EmissiveColor.G, (int)material.EmissiveColor.B, (int)material.EmissiveColor.A },
+					TransparentColor = new[] { (int)material.TransparentColor.R, (int)material.TransparentColor.G, (int)material.TransparentColor.B },
+					Flags = (int)material.Flags,
+					BlendMode = (int)material.BlendMode,
+					HasDaytimeTexture = material.DaytimeTexture != null,
+					HasNighttimeTexture = material.NighttimeTexture != null,
+					HasLightMapTexture = material.LightMapTexture != null,
+					DaytimeTextureId = RegisterTexture(material.DaytimeTexture),
+					NighttimeTextureId = RegisterTexture(material.NighttimeTexture),
+					LightMapTextureId = null
+				});
+			}
+
+			return meshData;
+		}
+
 		// Six decimals is a micrometre; full doubles only made the JSON longer.
 		private static double Trim(double value)
 		{
