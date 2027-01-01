@@ -315,6 +315,9 @@ protected:
 
 private:
 
+    bool bPendingDynamicMerge = false;
+    bool bPendingTFOMerge = false;
+
     FOpenBVEIpcWorker* Worker = nullptr;
 
     FRunnableThread* WorkerThread = nullptr;
