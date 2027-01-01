@@ -538,6 +538,15 @@ namespace OpenBve
 		private static readonly Dictionary<ObjectState, int> StaticInstanceIds =
 			new Dictionary<ObjectState, int>();
 		private static int NextStaticInstanceId = 0;
+
+		private sealed class StaticLifecycleState
+		{
+			public StaticObject Prototype;
+			public double[] Transform;
+			public int Blend;
+		}
+		private static readonly Dictionary<ObjectState, StaticLifecycleState> StaticLifecycle =
+			new Dictionary<ObjectState, StaticLifecycleState>();
 		private static readonly Dictionary<ObjectState, int> DynamicInstanceIds =
 			new Dictionary<ObjectState, int>();
 		private static int NextDynamicInstanceId = 1000000;
@@ -852,6 +861,13 @@ namespace OpenBve
 		{
 			get; set;
 		}
+
+			[DataMember(Name = "lifecycleCreatedInstanceIds", EmitDefaultValue = false)]
+			public List<int> LifecycleCreatedInstanceIds { get; set; }
+			[DataMember(Name = "lifecycleUpdatedInstanceIds", EmitDefaultValue = false)]
+			public List<int> LifecycleUpdatedInstanceIds { get; set; }
+			[DataMember(Name = "lifecycleRemovedInstanceIds", EmitDefaultValue = false)]
+			public List<int> LifecycleRemovedInstanceIds { get; set; }
 		}
 
 		[DataContract]
@@ -1746,6 +1762,19 @@ namespace OpenBve
 				if (scenery != null)
 				{
 					scenery.Environment = BuildEnvironment();
+				}
+
+				// Emit lifecycle removals while retaining stable IDs for returning objects.
+				foreach (ObjectState gone in StaticLifecycle.Keys.Where(state => !LiveStatic.Contains(state)).ToList())
+				{
+					if (scenery != null)
+					{
+						if (scenery.LifecycleRemovedInstanceIds == null)
+							scenery.LifecycleRemovedInstanceIds = new List<int>();
+						if (StaticInstanceIds.TryGetValue(gone, out int goneId))
+							scenery.LifecycleRemovedInstanceIds.Add(goneId);
+					}
+					StaticLifecycle.Remove(gone);
 				}
 
 				// Forget objects that have gone, so they are sent again if they return.
@@ -3193,6 +3222,30 @@ namespace OpenBve
 				}
 			}
 		}
+		private static void TrackStaticLifecycle(ObjectState state, int instanceId, StaticObjectSnapshot snapshot)
+		{
+			var m = state.ModelMatrix;
+			double[] transform =
+			{
+				m.Row0.X, m.Row0.Y, m.Row0.Z, m.Row0.W,
+				m.Row1.X, m.Row1.Y, m.Row1.Z, m.Row1.W,
+				m.Row2.X, m.Row2.Y, m.Row2.Z, m.Row2.W,
+				m.Row3.X, m.Row3.Y, m.Row3.Z, m.Row3.W,
+				state.TextureTranslation.Row3.X, state.TextureTranslation.Row3.Y
+			};
+			int blend = (int)state.DaytimeNighttimeBlend;
+			if (snapshot.LifecycleCreatedInstanceIds == null)
+				snapshot.LifecycleCreatedInstanceIds = new List<int>();
+			if (snapshot.LifecycleUpdatedInstanceIds == null)
+				snapshot.LifecycleUpdatedInstanceIds = new List<int>();
+			if (!StaticLifecycle.TryGetValue(state, out StaticLifecycleState previous))
+				snapshot.LifecycleCreatedInstanceIds.Add(instanceId);
+			else if (!ReferenceEquals(previous.Prototype, state.Prototype) ||
+				previous.Blend != blend || !transform.SequenceEqual(previous.Transform))
+				snapshot.LifecycleUpdatedInstanceIds.Add(instanceId);
+			StaticLifecycle[state] = new StaticLifecycleState { Prototype = state.Prototype, Transform = transform, Blend = blend };
+		}
+
 		private static StaticObjectSnapshot BuildObjectSnapshot(
 	IEnumerable<ObjectState> states,
 	bool onlyVisible,
@@ -3304,6 +3357,7 @@ namespace OpenBve
 					}
 					result.ActiveInstanceIds.Add(currentInstanceId);
 					LiveStatic.Add(state);
+					TrackStaticLifecycle(state, currentInstanceId, result);
 
 					// Retry visible instances periodically because a failed pipe write happens after this state is marked sent.
 					int blend = (int)state.DaytimeNighttimeBlend;
