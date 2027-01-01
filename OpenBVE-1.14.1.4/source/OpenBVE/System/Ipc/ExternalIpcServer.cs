@@ -3259,9 +3259,20 @@ namespace OpenBve
 		}
 		private static bool StaticLifecycleChanged(ObjectState state, StaticLifecycleState previous)
 		{
+			if (!ReferenceEquals(previous.Prototype, state.Prototype) ||
+				previous.Blend != (int)state.DaytimeNighttimeBlend ||
+				previous.Transform == null || previous.Transform.Length < 18)
+			{
+				return true;
+			}
+
 			var m = state.ModelMatrix;
-			double[] transform = { m.Row0.X, m.Row0.Y, m.Row0.Z, m.Row0.W, m.Row1.X, m.Row1.Y, m.Row1.Z, m.Row1.W, m.Row2.X, m.Row2.Y, m.Row2.Z, m.Row2.W, m.Row3.X, m.Row3.Y, m.Row3.Z, m.Row3.W, state.TextureTranslation.Row3.X, state.TextureTranslation.Row3.Y };
-			return !ReferenceEquals(previous.Prototype, state.Prototype) || previous.Blend != (int)state.DaytimeNighttimeBlend || !transform.SequenceEqual(previous.Transform);
+			double[] old = previous.Transform;
+			return old[0] != m.Row0.X || old[1] != m.Row0.Y || old[2] != m.Row0.Z || old[3] != m.Row0.W ||
+				old[4] != m.Row1.X || old[5] != m.Row1.Y || old[6] != m.Row1.Z || old[7] != m.Row1.W ||
+				old[8] != m.Row2.X || old[9] != m.Row2.Y || old[10] != m.Row2.Z || old[11] != m.Row2.W ||
+				old[12] != m.Row3.X || old[13] != m.Row3.Y || old[14] != m.Row3.Z || old[15] != m.Row3.W ||
+				old[16] != state.TextureTranslation.Row3.X || old[17] != state.TextureTranslation.Row3.Y;
 		}
 
 		private static void TrackStaticLifecycle(ObjectState state, int instanceId, StaticObjectSnapshot snapshot)
