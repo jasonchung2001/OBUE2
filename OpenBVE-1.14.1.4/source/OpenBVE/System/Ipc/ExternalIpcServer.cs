@@ -2300,6 +2300,7 @@ namespace OpenBve
 	Texture texture,
 	bool forcePixelExport = false)
 		{
+			var exportClock = System.Diagnostics.Stopwatch.StartNew();
 			
 			if (texture == null)
 			{
@@ -2425,7 +2426,9 @@ namespace OpenBve
 
 				byte[] rgba = new byte[rgbaLength];
 
+				var byteReadClock = System.Diagnostics.Stopwatch.StartNew();
 				byte[] sourceBytes = texture.Bytes;
+				byteReadClock.Stop();
 				// The array stays usable here; this stops it being retained afterwards.
 				if (!decodedHere && !texture.MultipleFrames)
 				{
@@ -2447,6 +2450,7 @@ namespace OpenBve
 						" bytes, got " + sourceBytes.Length);
 				}
 
+				var conversionClock = System.Diagnostics.Stopwatch.StartNew();
 				for (int i = 0; i < pixelCount; i++)
 				{
 					int offset = i * 4;
@@ -2520,6 +2524,8 @@ namespace OpenBve
 					rgba[offset + 3] = a;
 				}
 
+				conversionClock.Stop();
+				var hashClock = System.Diagnostics.Stopwatch.StartNew();
 				byte[] hashInput = new byte[rgba.Length + 8];
 
 				Buffer.BlockCopy(
@@ -2551,6 +2557,8 @@ namespace OpenBve
 				}
 
 				string hash = Convert.ToBase64String(hashBytes);
+				hashClock.Stop();
+				var outputClock = System.Diagnostics.Stopwatch.StartNew();
 
 				lock (TextureLock)
 				{
@@ -2582,6 +2590,8 @@ namespace OpenBve
 						}
 
 						frameIds[frame] = existingId;
+						outputClock.Stop();
+						LogTFOIpc("Texture export timing | Size=" + width + "x" + height + " | CacheHit=true | BytesMs=" + byteReadClock.Elapsed.TotalMilliseconds.ToString("F2") + " | ConvertMs=" + conversionClock.Elapsed.TotalMilliseconds.ToString("F2") + " | HashMs=" + hashClock.Elapsed.TotalMilliseconds.ToString("F2") + " | OutputMs=" + outputClock.Elapsed.TotalMilliseconds.ToString("F2") + " | TotalMs=" + exportClock.Elapsed.TotalMilliseconds.ToString("F2"));
 						return existingId;
 					}
 
@@ -2647,6 +2657,8 @@ namespace OpenBve
 					}
 
 					registeredFrameIds[frame] = textureId;
+					outputClock.Stop();
+					LogTFOIpc("Texture export timing | Size=" + width + "x" + height + " | CacheHit=false | BytesMs=" + byteReadClock.Elapsed.TotalMilliseconds.ToString("F2") + " | ConvertMs=" + conversionClock.Elapsed.TotalMilliseconds.ToString("F2") + " | HashMs=" + hashClock.Elapsed.TotalMilliseconds.ToString("F2") + " | OutputMs=" + outputClock.Elapsed.TotalMilliseconds.ToString("F2") + " | TotalMs=" + exportClock.Elapsed.TotalMilliseconds.ToString("F2"));
 
 					return textureId;
 				}
