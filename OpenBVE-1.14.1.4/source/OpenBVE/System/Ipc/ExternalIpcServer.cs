@@ -64,6 +64,20 @@ namespace OpenBve
 			}
 		}
 
+		private static void LogTFOIpc(string message)
+		{
+			try
+			{
+				string path = Path.Combine(Path.GetTempPath(), "OpenBVE_TFO_IPC.log");
+				File.AppendAllText(path, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") +
+					" " + message + Environment.NewLine);
+			}
+			catch
+			{
+				// Diagnostics must never interrupt the simulation.
+			}
+		}
+
 		private static readonly object StateLock = new object();
 
 		private static bool hasLoggedPanelDiagnostics;
@@ -1090,6 +1104,10 @@ namespace OpenBve
 				}
 				catch (Exception ex)
 				{
+					if (job.Request != null && job.Request.Type == "getTFOObjectSnapshot")
+					{
+						LogTFOIpc("Snapshot handler exception | " + ex);
+					}
 					job.Response = new IpcResponse { Type = "error", Status = "error", Message = ex.Message };
 				}
 
@@ -1176,20 +1194,36 @@ namespace OpenBve
 							string line;
 							while (running && (line = reader.ReadLine()) != null)
 							{
+								var requestTimer = suffix == ".TFO" ? System.Diagnostics.Stopwatch.StartNew() : null;
 								IpcRequest request = Deserialize<IpcRequest>(line);
 								IpcResponse response = request != null && request.Type == requestType
 									? Dispatch(request)
 									: new IpcResponse { Type = "error", Status = "error", Message = "This pipe only accepts " + requestType + "." };
+								if (suffix == ".TFO")
+								{
+									int instances = response?.DynamicObjects?.Instances == null ? -1 : response.DynamicObjects.Instances.Count;
+									int meshes = response?.DynamicObjects?.MeshDefinitions == null ? -1 : response.DynamicObjects.MeshDefinitions.Count;
+									LogTFOIpc("Channel response | Type=" + (response?.Type ?? "null") +
+										" | Status=" + (response?.Status ?? "null") +
+										" | Message=" + (response?.Message ?? "") +
+										" | Instances=" + instances + " | Meshes=" + meshes +
+										" | HandleMs=" + requestTimer.Elapsed.TotalMilliseconds.ToString("F1"));
+								}
 								PackInstances(response);
-								WriteFrame(pipe, Serialize(response), response);
+									WriteFrame(pipe, Serialize(response), response);
 							}
 						}
 					}
 				}
 				catch (Exception ex)
 				{
-					// The client went away; wait for the next one.
-					System.Diagnostics.Debug.WriteLine("[IPC " + suffix + "] " + ex.Message);
+					// The client went away; wait for the next one. Keep TFO failures in a
+					// file because Debug output is not normally visible in packaged runs.
+					System.Diagnostics.Debug.WriteLine("[IPC " + suffix + "] " + ex);
+					if (suffix == ".TFO")
+					{
+						LogTFOIpc("Channel exception | " + ex);
+					}
 					Thread.Sleep(100);
 				}
 			}
@@ -1548,7 +1582,12 @@ namespace OpenBve
 			if (request.Type == "getTFOObjectSnapshot")
 			{
 				if (Program.Renderer == null)
-					return new IpcResponse { Type = "tfoObjectSnapshot", Status = "unavailable", SessionId = CurrentSessionId };
+				{
+					LogTFOIpc("Snapshot unavailable | Renderer=null");
+					return new IpcResponse { Type = "tfoObjectSnapshot", Status = "unavailable", Message = "Renderer is not initialized.", SessionId = CurrentSessionId };
+				}
+				var manager = Program.TrainManager;
+				int tfoTrainCount = manager == null ? 0 : manager.TFOs.OfType<TrainBase>().Count();
 				RefreshOtherTrainObjectMaps();
 				if (resetTFOChannel)
 				{
@@ -1566,6 +1605,12 @@ namespace OpenBve
 					if (!liveTFO.Contains(gone)) SentTFO.Remove(gone);
 				StaticObjectSnapshot tfoSnapshot = BuildObjectSnapshot(visibleTFOObjects, false, null, TFOInstanceIds);
 				lock (StateLock) { tfoSnapshot.CarTransforms = latestOtherCars; }
+				LogTFOIpc("Snapshot built | TFOTrains=" + tfoTrainCount +
+					" | MappedObjects=" + TFOObjectCar.Count +
+					" | VisibleObjects=" + visibleTFOObjects.Count +
+					" | Instances=" + (tfoSnapshot.Instances == null ? -1 : tfoSnapshot.Instances.Count) +
+					" | Meshes=" + (tfoSnapshot.MeshDefinitions == null ? -1 : tfoSnapshot.MeshDefinitions.Count) +
+					" | CarTransformValues=" + (tfoSnapshot.CarTransforms == null ? -1 : tfoSnapshot.CarTransforms.Length));
 				return new IpcResponse { Type = "tfoObjectSnapshot", Status = "ok", SessionId = CurrentSessionId, DynamicObjects = tfoSnapshot };
 			}
 
