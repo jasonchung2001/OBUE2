@@ -116,7 +116,8 @@ namespace OpenBVESimulationHost.Transport
                             Deserialize<UnrealRequest>(json);
 
                         if (request?.Type != null &&
-                            request.Type.EndsWith("ObjectSnapshot", StringComparison.Ordinal))
+                            (request.Type.EndsWith("ObjectSnapshot", StringComparison.Ordinal) ||
+                             request.Type == "getOtherTrainStates"))
                         {
                             var snapshotTimer = Stopwatch.StartNew();
                             string raw = simulation.ReadRawSnapshot(request.Type);
