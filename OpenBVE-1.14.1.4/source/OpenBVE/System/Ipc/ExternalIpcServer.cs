@@ -255,7 +255,8 @@ namespace OpenBve
 
 			int texturesRegistered = 0;
 			var textureClock = System.Diagnostics.Stopwatch.StartNew();
-			while (texturesRegistered < TFOTextureRegistrationBudgetPerUpdate && PendingTFOTextures.Count > 0)
+			while (PendingTFOTextures.Count > 0 &&
+				(texturesRegistered == 0 || textureClock.Elapsed.TotalMilliseconds < TFOTextureRegistrationBudgetMilliseconds))
 			{
 				PendingTFOTextureRegistration pending = PendingTFOTextures.Dequeue();
 				if (pending == null || pending.Prototype == null || !activeSceneryMeshes.Contains(pending.Prototype)) continue;
@@ -400,7 +401,10 @@ namespace OpenBve
 		private static readonly Queue<StaticObject> PendingTFOMeshDefinitions = new Queue<StaticObject>();
 		private static readonly HashSet<StaticObject> QueuedTFOMeshDefinitions = new HashSet<StaticObject>();
 		private const int TFOMeshPreparationBudgetPerFrame = 1;
-		private const int TFOTextureRegistrationBudgetPerUpdate = 1;
+		// Soft wall-clock budget for TFO texture registration. At least one valid
+		// texture is processed per update to guarantee queue progress; additional
+		// textures are processed only while this budget remains.
+		private const double TFOTextureRegistrationBudgetMilliseconds = 5.0;
 
 		private sealed class PendingTFOTextureRegistration
 		{
