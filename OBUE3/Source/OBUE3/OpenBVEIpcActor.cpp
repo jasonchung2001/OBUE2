@@ -1146,6 +1146,17 @@ void AOpenBVEIpcActor::RequestTexture(
 
 void AOpenBVEIpcActor::PublishMergedDynamicAndTFOSnapshot(bool bNewDynamic, bool bNewTFO)
 {
+    auto RetrySnapshotPair = [this]()
+    {
+        bPendingDynamicMerge = false;
+        bPendingTFOMerge = false;
+        if (Worker)
+        {
+            Worker->bDynamicPending.store(false, std::memory_order_release);
+            Worker->bTFOPending.store(false, std::memory_order_release);
+        }
+    };
+
     bPendingDynamicMerge |= bNewDynamic;
     bPendingTFOMerge |= bNewTFO;
     if (!bPendingDynamicMerge || !bPendingTFOMerge ||
@@ -1170,6 +1181,7 @@ void AOpenBVEIpcActor::PublishMergedDynamicAndTFOSnapshot(bool bNewDynamic, bool
     {
         UE_LOG(LogTemp, Error,
             TEXT("[OpenBVE IPC] Could not parse dynamic/TFO snapshot while merging them."));
+        RetrySnapshotPair();
         return;
     }
 
@@ -1179,6 +1191,7 @@ void AOpenBVEIpcActor::PublishMergedDynamicAndTFOSnapshot(bool bNewDynamic, bool
     {
         UE_LOG(LogTemp, Warning,
             TEXT("[OpenBVE IPC] Dynamic/TFO response is missing its dynamicObjects payload."));
+        RetrySnapshotPair();
         return;
     }
 
@@ -1226,6 +1239,7 @@ void AOpenBVEIpcActor::PublishMergedDynamicAndTFOSnapshot(bool bNewDynamic, bool
     if (!FJsonSerializer::Serialize(DynamicRoot.ToSharedRef(), Writer))
     {
         UE_LOG(LogTemp, Error, TEXT("[OpenBVE IPC] Failed to serialize merged dynamic/TFO snapshot."));
+        RetrySnapshotPair();
         return;
     }
 
