@@ -163,6 +163,7 @@ namespace OpenBve
 				if (!activeTFOMeshes.Contains(cachedPrototype))
 				{
 					TFOMeshDefinitionCache.Remove(cachedPrototype);
+					TFOPendingTextureCounts.Remove(cachedPrototype);
 				}
 			}
 
@@ -201,7 +202,7 @@ namespace OpenBve
 				}
 
 				var meshClock = System.Diagnostics.Stopwatch.StartNew();
-				TFOMeshDefinitionCache.Add(prototype, BuildTFOMeshDefinition(prototype, meshId));
+				TFOMeshDefinitionCache.Add(prototype, BuildTFOMeshDefinition(prototype, meshId, true));
 				meshClock.Stop();
 				preparedThisFrame++;
 				LogTFOIpc("Mesh pre-cache | MeshId=" + meshId +
@@ -216,6 +217,33 @@ namespace OpenBve
 					" | Pending=" + PendingTFOMeshDefinitions.Count +
 					" | ElapsedMs=" + preparationClock.Elapsed.TotalMilliseconds.ToString("F2"));
 			}
+
+			int texturesRegistered = 0;
+			var textureClock = System.Diagnostics.Stopwatch.StartNew();
+			while (texturesRegistered < TFOTexureRegistrationBudgetPerUpdate && PendingTFOTexures.Count > 0)
+			{
+				PendingTFOTexureRegistration pending = PendingTFOTexures.Dequeue();
+				if (pending == null || pending.Prototype == null || !activeTFOMeshes.Contains(pending.Prototype)) continue;
+				var registrationClock = System.Diagnostics.Stopwatch.StartNew();
+				string textureId = RegisterTexture(pending.Texture);
+				registrationClock.Stop();
+				if (pending.IsNighttime) pending.Material.NighttimeTextureId = textureId;
+				else pending.Material.DaytimeTextureId = textureId;
+				if (TFOPendingTextureCounts.TryGetValue(pending.Prototype, out int remaining))
+				{
+					remaining--;
+					if (remaining <= 0) TFOPendingTextureCounts.Remove(pending.Prototype);
+					else TFOPendingTextureCounts[pending.Prototype] = remaining;
+				}
+				texturesRegistered++;
+				LogTFOIpc("Texture pre-cache | MeshId=" + (MeshIds.TryGetValue(pending.Prototype, out int textureMeshId) ? textureMeshId : -1) +
+					" | Kind=" + (pending.IsNighttime ? "Night" : "Day") +
+					" | Size=" + pending.Texture.Size.X + "x" + pending.Texture.Size.Y +
+					" | TextureId=" + (textureId ?? "<null>") +
+					" | ElapsedMs=" + registrationClock.Elapsed.TotalMilliseconds.ToString("F2"));
+			}
+			textureClock.Stop();
+			if (texturesRegistered > 0) LogTFOIpc("Texture pre-cache update | Registered=" + texturesRegistered + " | Pending=" + PendingTFOTexures.Count + " | ElapsedMs=" + textureClock.Elapsed.TotalMilliseconds.ToString("F2"));
 		}
 
 		private static int OtherCarKey(CarBase car)
@@ -337,6 +365,20 @@ namespace OpenBve
 		private static readonly Queue<StaticObject> PendingTFOMeshDefinitions = new Queue<StaticObject>();
 		private static readonly HashSet<StaticObject> QueuedTFOMeshDefinitions = new HashSet<StaticObject>();
 		private const int TFOMeshPreparationBudgetPerFrame = 1;
+		private const int TFOTexureRegistrationBudgetPerUpdate = 1;
+
+		private sealed class PendingTFOTexureRegistration
+		{
+			public StaticObject Prototype;
+			public Texture Texture;
+			public StaticMaterialData Material;
+			public bool IsNighttime;
+		}
+
+		private static readonly Queue<PendingTFOTexureRegistration> PendingTFOTexures =
+			new Queue<PendingTFOTexureRegistration>();
+		private static readonly Dictionary<StaticObject, int> TFOPendingTextureCounts =
+			new Dictionary<StaticObject, int>();
 
 		// Static mesh definitions are periodically resent because the server cannot
 		// know whether a large snapshot response reached Unreal successfully.
@@ -2966,7 +3008,7 @@ namespace OpenBve
 					}
 					result.ActiveInstanceIds.Add(currentInstanceId);
 					bool isTFO = ReferenceEquals(stableInstanceIds, TFOInstanceIds);
-					if (isTFO && (state.Prototype == null || !TFOMeshDefinitionCache.ContainsKey(state.Prototype)))
+					if (isTFO && (state.Prototype == null || !TFOMeshDefinitionCache.ContainsKey(state.Prototype) || TFOPendingTextureCounts.ContainsKey(state.Prototype)))
 					{
 						// Do not mark an instance unchanged until its mesh definition is ready.
 						continue;
@@ -3008,7 +3050,7 @@ int meshId;
 
 				bool isTFOInstance = ReferenceEquals(stableInstanceIds, TFOInstanceIds);
 				StaticMeshData cachedTFOMesh = null;
-				if (isTFOInstance && !TFOMeshDefinitionCache.TryGetValue(prototype, out cachedTFOMesh))
+				if (isTFOInstance && (!TFOMeshDefinitionCache.TryGetValue(prototype, out cachedTFOMesh) || TFOPendingTextureCounts.ContainsKey(prototype)))
 				{
 					// Its definition is still being prepared incrementally. Do not send
 					// an instance whose mesh has not yet been exported to Unreal.
@@ -3091,7 +3133,7 @@ IsInterior =
            return result;
        }
 
-		private static StaticMeshData BuildTFOMeshDefinition(StaticObject prototype, int meshId)
+		private static StaticMeshData BuildTFOMeshDefinition(StaticObject prototype, int meshId, bool deferTextureRegistration = false)
 		{
 			var mesh = prototype.Mesh;
 			var meshData = new StaticMeshData
@@ -3132,7 +3174,7 @@ IsInterior =
 
 			foreach (var material in mesh.Materials)
 			{
-				meshData.Materials.Add(new StaticMaterialData
+				var materialData = new StaticMaterialData
 				{
 					Color = new[] { (int)material.Color.R, (int)material.Color.G, (int)material.Color.B, (int)material.Color.A },
 					EmissiveColor = new[] { (int)material.EmissiveColor.R, (int)material.EmissiveColor.G, (int)material.EmissiveColor.B, (int)material.EmissiveColor.A },
@@ -3142,10 +3184,31 @@ IsInterior =
 					HasDaytimeTexture = material.DaytimeTexture != null,
 					HasNighttimeTexture = material.NighttimeTexture != null,
 					HasLightMapTexture = material.LightMapTexture != null,
-					DaytimeTextureId = RegisterTexture(material.DaytimeTexture),
-					NighttimeTextureId = RegisterTexture(material.NighttimeTexture),
+					DaytimeTextureId = deferTextureRegistration ? null : RegisterTexture(material.DaytimeTexture),
+					NighttimeTextureId = deferTextureRegistration ? null : RegisterTexture(material.NighttimeTexture),
 					LightMapTextureId = null
-				});
+				};
+				meshData.Materials.Add(materialData);
+
+				if (deferTextureRegistration)
+				{
+					int pendingCount = 0;
+					if (material.DaytimeTexture != null)
+					{
+						PendingTFOTexures.Enqueue(new PendingTFOTexureRegistration { Prototype = prototype, Texture = material.DaytimeTexture, Material = materialData, IsNighttime = false });
+						pendingCount++;
+					}
+					if (material.NighttimeTexture != null)
+					{
+						PendingTFOTexures.Enqueue(new PendingTFOTexureRegistration { Prototype = prototype, Texture = material.NighttimeTexture, Material = materialData, IsNighttime = true });
+						pendingCount++;
+					}
+					if (pendingCount > 0)
+					{
+						TFOPendingTextureCounts.TryGetValue(prototype, out int existingCount);
+						TFOPendingTextureCounts[prototype] = existingCount + pendingCount;
+					}
+				}
 			}
 
 			return meshData;
@@ -3174,6 +3237,8 @@ IsInterior =
 			TFOMeshDefinitionCache.Clear();
 			PendingTFOMeshDefinitions.Clear();
 			QueuedTFOMeshDefinitions.Clear();
+			PendingTFOTexures.Clear();
+			TFOPendingTextureCounts.Clear();
 			StaticInstanceIds.Clear();
 			NextStaticInstanceId = 0;
 			DynamicInstanceIds.Clear();
