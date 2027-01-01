@@ -1760,7 +1760,12 @@ namespace OpenBve
 				var changedStates = new List<ObjectState>();
 				foreach (ObjectState state in visibleStates)
 				{
-					if (!StaticInstanceIds.TryGetValue(state, out int id) || !StaticLifecycle.TryGetValue(state, out StaticLifecycleState previous) || StaticLifecycleChanged(state, previous))
+					bool hasId = StaticInstanceIds.TryGetValue(state, out int id);
+					bool changed = !hasId || !StaticLifecycle.TryGetValue(state, out StaticLifecycleState previous) || StaticLifecycleChanged(state, previous);
+					bool resend = !SentStatic.TryGetValue(state, out var sent) ||
+						sent.Key != (int)state.DaytimeNighttimeBlend ||
+						unchecked(Environment.TickCount - sent.Value) >= 10000 + (hasId ? id : 0) % 50 * 100;
+					if (changed || resend)
 						changedStates.Add(state);
 				}
 				foreach (ObjectState state in changedStates) SentStatic.Remove(state);
