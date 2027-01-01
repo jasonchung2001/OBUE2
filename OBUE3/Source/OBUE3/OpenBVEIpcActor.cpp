@@ -624,17 +624,17 @@ public:
                     }
                 }
 
-                // Refresh visible static scenery as OpenBVE's camera/visibility window moves.
-                // Stable instance IDs let Unreal update existing components rather than duplicate them.
+                // After the initial full scenery snapshot, request compact lifecycle/state
+                // deltas frequently. Geometry is exported only for newly visible instances.
                 if (bInitialSnapshotLoadingComplete.load(std::memory_order_acquire) &&
                     !bTrainSnapshotDeferred &&
                     !bStaticPending &&
-                    FPlatformTime::Seconds() - LastStaticRefresh >= 5.0)
+                    FPlatformTime::Seconds() - LastStaticRefresh >= 0.10)
                 {
                     LastStaticRefresh = FPlatformTime::Seconds();
                     FString RefreshedStaticSnapshot;
-                    if (!SendRequest("{\"type\":\"getStaticObjectSnapshot\"}\n",
-                        RefreshedStaticSnapshot, 120.0))
+                    if (!SendRequest("{\"type\":\"getStaticObjectStateUpdates\"}\n",
+                        RefreshedStaticSnapshot, 30.0))
                     {
                         if (!bStopRequested)
                         {
