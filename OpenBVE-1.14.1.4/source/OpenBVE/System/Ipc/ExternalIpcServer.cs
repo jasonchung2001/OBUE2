@@ -2037,42 +2037,45 @@ namespace OpenBve
 					}
 				}
 
-				if (texture.IsPending &&
-					(!request.IncludePixels || string.IsNullOrEmpty(texture.PixelsBase64)))
+				lock (TextureLock)
 				{
-					return new IpcResponse
+					if (texture.IsPending &&
+						(!request.IncludePixels || string.IsNullOrEmpty(texture.PixelsBase64)))
+					{
+						return new IpcResponse
+						{
+							Type = "texture",
+							Status = "pending",
+							TextureId = texture.TextureId,
+							Message = "Texture PNG export is still running."
+						};
+					}
+
+					IpcResponse textureResponse = new IpcResponse
 					{
 						Type = "texture",
-						Status = "pending",
+						Status = "ok",
 						TextureId = texture.TextureId,
-						Message = "Texture PNG export is still running."
+						Width = texture.Width,
+						Height = texture.Height,
+						PixelFormat = texture.PixelFormat,
+						Pixels =
+							request.IncludePixels ||
+							string.IsNullOrEmpty(texture.TexturePath)
+								? texture.PixelsBase64
+								: null,
+						TexturePath = texture.IsPending ? null : texture.TexturePath,
+						CurrentFrame = texture.CurrentFrame,
+						TotalFrames = texture.TotalFrames,
+						FrameInterval = texture.FrameInterval
 					};
+					// The response owns its strings; clear cached fallback bytes only after copying.
+					if (!string.IsNullOrEmpty(texture.TexturePath))
+					{
+						texture.PixelsBase64 = null;
+					}
+					return textureResponse;
 				}
-
-				IpcResponse textureResponse = new IpcResponse
-				{
-					Type = "texture",
-					Status = "ok",
-					TextureId = texture.TextureId,
-					Width = texture.Width,
-					Height = texture.Height,
-					PixelFormat = texture.PixelFormat,
-					Pixels =
-						request.IncludePixels ||
-						string.IsNullOrEmpty(texture.TexturePath)
-							? texture.PixelsBase64
-							: null,
-					TexturePath = texture.IsPending ? null : texture.TexturePath,
-					CurrentFrame = texture.CurrentFrame,
-					TotalFrames = texture.TotalFrames,
-					FrameInterval = texture.FrameInterval
-				};
-				// The response holds its own reference; the cache need not.
-				if (!string.IsNullOrEmpty(texture.TexturePath))
-				{
-					texture.PixelsBase64 = null;
-				}
-				return textureResponse;
 			}
 
 			if (request.Type == "control")
