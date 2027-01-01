@@ -868,6 +868,8 @@ namespace OpenBve
 			public List<int> LifecycleUpdatedInstanceIds { get; set; }
 			[DataMember(Name = "lifecycleRemovedInstanceIds", EmitDefaultValue = false)]
 			public List<int> LifecycleRemovedInstanceIds { get; set; }
+			[DataMember(Name = "snapshotMode", EmitDefaultValue = false)]
+			public string SnapshotMode { get; set; }
 		}
 
 		[DataContract]
@@ -1747,6 +1749,33 @@ namespace OpenBve
 					Headlights = state.Headlights ??
 	new List<TrainManager.HeadlightWorldState>(),
 				};
+			}
+
+			if (request.Type == "getStaticObjectStateUpdates")
+			{
+				if (Program.Renderer == null)
+					return new IpcResponse { Type = "staticObjectDelta", Status = "unavailable", SessionId = CurrentSessionId };
+				var visibleStates = Program.Renderer.StaticObjectStates.Where(state => state != null && Program.Renderer.VisibleObjects.Objects.ContainsKey(state)).ToList();
+				var visibleSet = new HashSet<ObjectState>(visibleStates);
+				var changedStates = new List<ObjectState>();
+				foreach (ObjectState state in visibleStates)
+				{
+					if (!StaticInstanceIds.TryGetValue(state, out int id) || !StaticLifecycle.TryGetValue(state, out StaticLifecycleState previous) || StaticLifecycleChanged(state, previous))
+						changedStates.Add(state);
+				}
+				foreach (ObjectState state in changedStates) SentStatic.Remove(state);
+				StaticObjectSnapshot delta = BuildObjectSnapshot(changedStates, true, null, StaticInstanceIds);
+				delta.Type = "staticObjectDelta";
+				delta.SnapshotMode = "delta";
+				delta.Environment = BuildEnvironment();
+				foreach (ObjectState gone in StaticLifecycle.Keys.Where(state => !visibleSet.Contains(state)).ToList())
+				{
+					if (delta.LifecycleRemovedInstanceIds == null) delta.LifecycleRemovedInstanceIds = new List<int>();
+					if (StaticInstanceIds.TryGetValue(gone, out int goneId)) delta.LifecycleRemovedInstanceIds.Add(goneId);
+					StaticLifecycle.Remove(gone);
+					SentStatic.Remove(gone);
+				}
+				return new IpcResponse { Type = "staticObjectDelta", Status = "ok", SessionId = CurrentSessionId, StaticObjects = delta };
 			}
 
 			if (request.Type == "getStaticObjectSnapshot")
@@ -3222,6 +3251,13 @@ namespace OpenBve
 				}
 			}
 		}
+		private static bool StaticLifecycleChanged(ObjectState state, StaticLifecycleState previous)
+		{
+			var m = state.ModelMatrix;
+			double[] transform = { m.Row0.X, m.Row0.Y, m.Row0.Z, m.Row0.W, m.Row1.X, m.Row1.Y, m.Row1.Z, m.Row1.W, m.Row2.X, m.Row2.Y, m.Row2.Z, m.Row2.W, m.Row3.X, m.Row3.Y, m.Row3.Z, m.Row3.W, state.TextureTranslation.Row3.X, state.TextureTranslation.Row3.Y };
+			return !ReferenceEquals(previous.Prototype, state.Prototype) || previous.Blend != (int)state.DaytimeNighttimeBlend || !transform.SequenceEqual(previous.Transform);
+		}
+
 		private static void TrackStaticLifecycle(ObjectState state, int instanceId, StaticObjectSnapshot snapshot)
 		{
 			var m = state.ModelMatrix;
