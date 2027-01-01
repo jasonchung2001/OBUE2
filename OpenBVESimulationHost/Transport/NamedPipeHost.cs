@@ -1,3 +1,4 @@
+using OpenBVEMigration.Communication;
 
 using System;
 using System.Diagnostics;
@@ -116,17 +117,24 @@ namespace OpenBVESimulationHost.Transport
                             Deserialize<UnrealRequest>(json);
 
                         if (request?.Type != null &&
-                            (request.Type.EndsWith("ObjectSnapshot", StringComparison.Ordinal) ||
-                             request.Type == "getOtherTrainStates"))
+    (request.Type.EndsWith("ObjectSnapshot", StringComparison.Ordinal) ||
+     request.Type == "getOtherTrainStates"))
                         {
                             var snapshotTimer = Stopwatch.StartNew();
-                            string raw = simulation.ReadRawSnapshot(request.Type);
-                            writer.WriteLine(raw);
+
+                            // Flush any text written through StreamWriter before
+                            // writing the raw UTF-8 response to the underlying pipe.
                             writer.Flush();
+                            long responseBytes = simulation.CopyRawSnapshot(
+                                request.Type,
+                                pipe);
+                            pipe.Flush();
+
                             Console.WriteLine(
                                 "[HOST IPC PERF] " + request.Type +
                                 " | Total: " + snapshotTimer.Elapsed.TotalMilliseconds.ToString("F1") + " ms" +
-                                " | Characters: " + raw.Length);
+                                " | Bytes streamed: " + responseBytes +
+                                " | Chunk size: 65536");
                             continue;
                         }
 
@@ -140,6 +148,11 @@ namespace OpenBVESimulationHost.Transport
                             response,
                             request.Type,
                             handleTimer.Elapsed.TotalMilliseconds);
+                    }
+                    catch (PartialFrameException)
+                    {
+                        // Unreal received part of a frame: only a new connection recovers.
+                        break;
                     }
                     catch (Exception ex)
                     {
@@ -173,8 +186,8 @@ namespace OpenBVESimulationHost.Transport
             serializeTimer.Stop();
 
             var writeTimer = Stopwatch.StartNew();
-            writer.WriteLine(json);
-            writer.Flush();
+            // Responses are framed; nothing is ever written through the text writer.
+            Framing.Write(writer.BaseStream, json);
             writeTimer.Stop();
 
             if (requestType != "getState")

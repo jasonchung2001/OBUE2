@@ -1,3 +1,4 @@
+using System.IO;
 using OpenBVESimulationHost.Protocol;
 
 namespace OpenBVESimulationHost.Simulation
@@ -9,6 +10,9 @@ namespace OpenBVESimulationHost.Simulation
         void ResetConnection();
 
         string ReadRawSnapshot(string requestType);
+
+        /// <summary>Copies a raw snapshot response directly to a destination stream without buffering the complete JSON document.</summary>
+        long CopyRawSnapshot(string requestType, Stream destination);
 
         long SessionGeneration { get; }
         void Apply(SimulationCommand command);

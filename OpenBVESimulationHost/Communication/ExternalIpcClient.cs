@@ -589,7 +589,7 @@ namespace OpenBVEMigration.Communication
                 writer.WriteLine(Serialize(new IpcRequest { Type = type }));
                 writer.Flush();
 
-                string responseJson = reader.ReadLine();
+                string responseJson = Framing.ReadString(pipe);
                 if (responseJson == null)
                 {
                     DisconnectInternal();
@@ -597,6 +597,35 @@ namespace OpenBVEMigration.Communication
                 }
 
                 return responseJson;
+            }
+        }
+
+        /// <summary>
+        /// Sends a snapshot request and forwards the response frame from the
+        /// OpenBVE pipe to the destination in bounded chunks.
+        /// </summary>
+        public long CopyRawResponseTo(string type, Stream destination)
+        {
+            if (destination == null)
+                throw new ArgumentNullException(nameof(destination));
+
+            lock (syncLock)
+            {
+                if (!IsConnected)
+                    throw new InvalidOperationException("Not connected to OpenBVE.");
+
+                writer.WriteLine(Serialize(new IpcRequest { Type = type }));
+                writer.Flush();
+
+                try
+                {
+                    return Framing.Copy(pipe, destination);
+                }
+                catch (IOException)
+                {
+                    DisconnectInternal();
+                    throw;
+                }
             }
         }
 
@@ -621,7 +650,7 @@ namespace OpenBVEMigration.Communication
                 Console.WriteLine(
                     "[IPC DEBUG] Request sent. Waiting for OpenBVE response...");
 
-                string responseJson = reader.ReadLine();
+                string responseJson = Framing.ReadString(pipe);
                 if (responseJson == null)
                 {
                     DisconnectInternal();
@@ -716,6 +745,88 @@ namespace OpenBVEMigration.Communication
         public void Dispose()
         {
             Disconnect();
+        }
+    }
+
+    /// <summary>A frame was cut off after part of it had been forwarded.</summary>
+    internal sealed class PartialFrameException : IOException
+    {
+        public PartialFrameException() : base("Response frame was cut off.") { }
+    }
+
+    /// <summary>Frame: payload length (4 bytes, little-endian), type (1 byte), payload.</summary>
+    internal static class Framing
+    {
+        public const byte Json = 1;
+        private const int HeaderSize = 5;
+        private const int MaxPayload = 256 * 1024 * 1024;
+
+        private static void ReadExact(Stream stream, byte[] buffer, int count)
+        {
+            int done = 0;
+            while (done < count)
+            {
+                int read = stream.Read(buffer, done, count - done);
+                if (read <= 0)
+                    throw new IOException("The pipe closed in the middle of a frame.");
+                done += read;
+            }
+        }
+
+        private static byte[] ReadHeader(Stream stream, out int length)
+        {
+            byte[] header = new byte[HeaderSize];
+            ReadExact(stream, header, HeaderSize);
+            length = header[0] | header[1] << 8 | header[2] << 16 | header[3] << 24;
+            if (length < 0 || length > MaxPayload)
+                throw new IOException("Invalid frame length: " + length);
+            return header;
+        }
+
+        public static string ReadString(Stream stream)
+        {
+            ReadHeader(stream, out int length);
+            byte[] payload = new byte[length];
+            ReadExact(stream, payload, length);
+            return Encoding.UTF8.GetString(payload);
+        }
+
+        public static void Write(Stream stream, string json)
+        {
+            byte[] payload = Encoding.UTF8.GetBytes(json);
+            byte[] header =
+            {
+                (byte)payload.Length, (byte)(payload.Length >> 8),
+                (byte)(payload.Length >> 16), (byte)(payload.Length >> 24),
+                Json
+            };
+            stream.Write(header, 0, header.Length);
+            stream.Write(payload, 0, payload.Length);
+            stream.Flush();
+        }
+
+        public static long Copy(Stream source, Stream destination)
+        {
+            byte[] header = ReadHeader(source, out int length);
+            destination.Write(header, 0, header.Length);
+            try
+            {
+                byte[] buffer = new byte[64 * 1024];
+                int remaining = length;
+                while (remaining > 0)
+                {
+                    int read = source.Read(buffer, 0, Math.Min(buffer.Length, remaining));
+                    if (read <= 0)
+                        throw new PartialFrameException();
+                    destination.Write(buffer, 0, read);
+                    remaining -= read;
+                }
+            }
+            catch (IOException)
+            {
+                throw new PartialFrameException();
+            }
+            return HeaderSize + (long)length;
         }
     }
 }
