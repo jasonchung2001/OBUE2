@@ -2965,7 +2965,13 @@ namespace OpenBve
 						result.ActiveInstanceIds = new List<int>();
 					}
 					result.ActiveInstanceIds.Add(currentInstanceId);
-					if (SceneryUnchanged(state, currentInstanceId, ReferenceEquals(stableInstanceIds, TFOInstanceIds)))
+					bool isTFO = ReferenceEquals(stableInstanceIds, TFOInstanceIds);
+					if (isTFO && (state.Prototype == null || !TFOMeshDefinitionCache.ContainsKey(state.Prototype)))
+					{
+						// Do not mark an instance unchanged until its mesh definition is ready.
+						continue;
+					}
+					if (SceneryUnchanged(state, currentInstanceId, isTFO))
 					{
 						continue;
 					}
