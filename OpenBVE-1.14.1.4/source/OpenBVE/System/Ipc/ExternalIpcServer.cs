@@ -1,5 +1,6 @@
 ﻿
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -377,6 +378,92 @@ namespace OpenBve
 		}
 		private static readonly object TextureLock = new object();
 
+		private static readonly BlockingCollection<PngExportJob> PngExportQueue =
+			new BlockingCollection<PngExportJob>(new ConcurrentQueue<PngExportJob>(), 16);
+		private static readonly Thread PngExportWorker = StartPngExportWorker();
+
+		private sealed class PngExportJob
+		{
+			public byte[] Rgba;
+			public int Width;
+			public int Height;
+			public string FinalPath;
+			public TextureExportData Export;
+			public long EnqueuedTimestamp;
+		}
+
+		private static Thread StartPngExportWorker()
+		{
+			Thread worker = new Thread(ProcessPngExportQueue);
+			worker.IsBackground = true;
+			worker.Name = "OpenBVE IPC texture PNG exporter";
+			worker.Start();
+			return worker;
+		}
+
+		private static void ProcessPngExportQueue()
+		{
+			foreach (PngExportJob job in PngExportQueue.GetConsumingEnumerable())
+			{
+				var clock = System.Diagnostics.Stopwatch.StartNew();
+				double queueWaitMs =
+					(System.Diagnostics.Stopwatch.GetTimestamp() - job.EnqueuedTimestamp) *
+					1000.0 / System.Diagnostics.Stopwatch.Frequency;
+				string temporaryPath = job.FinalPath + ".tmp." + Guid.NewGuid().ToString("N");
+				bool success = false;
+				try
+				{
+					if (File.Exists(job.FinalPath))
+					{
+						success = true;
+					}
+					else if (SaveRgbaTextureAsPng(job.Rgba, job.Width, job.Height, temporaryPath))
+					{
+						try
+						{
+							File.Move(temporaryPath, job.FinalPath);
+							success = true;
+						}
+						catch (IOException)
+						{
+							// Another export may have produced the same content-addressed file.
+							success = File.Exists(job.FinalPath);
+						}
+					}
+				}
+				catch (Exception ex)
+				{
+					LogTextureExport("Background PNG worker failed: " + ex.Message);
+				}
+				finally
+				{
+					try { if (File.Exists(temporaryPath)) File.Delete(temporaryPath); } catch { }
+				}
+
+				lock (TextureLock)
+				{
+					if (success)
+					{
+						job.Export.TexturePath = job.FinalPath;
+					}
+					else
+					{
+						// Preserve the previous pixel-transfer fallback if disk export fails.
+						job.Export.TexturePath = null;
+						job.Export.PixelsBase64 = Convert.ToBase64String(job.Rgba);
+					}
+					job.Export.IsPending = false;
+				}
+				clock.Stop();
+				LogTFOIpc("Texture PNG background completion | Size=" + job.Width + "x" + job.Height +
+					" | Success=" + success +
+					" | QueueWaitMs=" + queueWaitMs.ToString("F2") +
+					" | EncodeWriteMs=" + clock.Elapsed.TotalMilliseconds.ToString("F2"));
+				job.Rgba = null;
+			}
+		}
+
+
 		private static readonly Dictionary<string, TextureExportData>
 			ExportedTextures = new Dictionary<string, TextureExportData>();
 
@@ -554,6 +641,10 @@ namespace OpenBve
 			}
 
 			public string TexturePath
+			{
+				get; set;
+			}
+			public bool IsPending
 			{
 				get; set;
 			}
@@ -1946,6 +2037,18 @@ namespace OpenBve
 					}
 				}
 
+				if (texture.IsPending &&
+					(!request.IncludePixels || string.IsNullOrEmpty(texture.PixelsBase64)))
+				{
+					return new IpcResponse
+					{
+						Type = "texture",
+						Status = "pending",
+						TextureId = texture.TextureId,
+						Message = "Texture PNG export is still running."
+					};
+				}
+
 				IpcResponse textureResponse = new IpcResponse
 				{
 					Type = "texture",
@@ -1959,7 +2062,7 @@ namespace OpenBve
 						string.IsNullOrEmpty(texture.TexturePath)
 							? texture.PixelsBase64
 							: null,
-					TexturePath = texture.TexturePath,
+					TexturePath = texture.IsPending ? null : texture.TexturePath,
 					CurrentFrame = texture.CurrentFrame,
 					TotalFrames = texture.TotalFrames,
 					FrameInterval = texture.FrameInterval
@@ -2610,6 +2713,8 @@ namespace OpenBve
 
 					string exportedTexturePath = texturePath;
 					string pixelsBase64 = null;
+					string pendingPngPath = null;
+					bool isPending = false;
 
 					if (forcePixelExport)
 					{
@@ -2627,16 +2732,9 @@ namespace OpenBve
 
 						if (!File.Exists(exportedTexturePath))
 						{
-							if (!SaveRgbaTextureAsPng(
-								rgba,
-								width,
-								height,
-								exportedTexturePath))
-							{
-								// Retain the original transfer method if PNG export fails.
-								exportedTexturePath = texturePath;
-								pixelsBase64 = Convert.ToBase64String(rgba);
-							}
+							pendingPngPath = exportedTexturePath;
+							exportedTexturePath = null;
+							isPending = true;
 						}
 					}
 
@@ -2648,6 +2746,7 @@ namespace OpenBve
 						PixelFormat = "RGBA8",
 						TexturePath = exportedTexturePath,
 						PixelsBase64 = pixelsBase64,
+						IsPending = isPending,
 
 						CurrentFrame = frame,
 						TotalFrames = Math.Max(1, texture.TotalFrames),
@@ -2657,6 +2756,26 @@ namespace OpenBve
 
 					ExportedTextures.Add(textureId, data);
 					TextureHashToId.Add(hash, textureId);
+
+					if (isPending)
+					{
+						PngExportJob job = new PngExportJob
+						{
+							Rgba = rgba,
+							Width = width,
+							Height = height,
+							FinalPath = pendingPngPath,
+							Export = data,
+							EnqueuedTimestamp = System.Diagnostics.Stopwatch.GetTimestamp()
+						};
+						if (!PngExportQueue.TryAdd(job))
+						{
+							// Never block the IPC request on a saturated encoder queue.
+							data.IsPending = false;
+							data.PixelsBase64 = Convert.ToBase64String(rgba);
+							LogTFOIpc("Texture PNG queue full; using Base64 fallback | Size=" + width + "x" + height);
+						}
+					}
 
 					Dictionary<int, string> registeredFrameIds;
 
