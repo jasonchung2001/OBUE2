@@ -121,20 +121,36 @@ namespace OpenBVESimulationHost.Transport
      request.Type == "getOtherTrainStates"))
                         {
                             var snapshotTimer = Stopwatch.StartNew();
+                            bool isTfoSnapshot = request.Type == "getTFOObjectSnapshot";
+                            if (isTfoSnapshot)
+                                Console.WriteLine("[HOST TFO IPC] Forwarding TFO snapshot request to OpenBVE.");
 
-                            // Flush any text written through StreamWriter before
-                            // writing the raw UTF-8 response to the underlying pipe.
-                            writer.Flush();
-                            long responseBytes = simulation.CopyRawSnapshot(
-                                request.Type,
-                                pipe);
-                            pipe.Flush();
+                            try
+                            {
+                                // Flush any text written through StreamWriter before
+                                // writing the raw UTF-8 response to the underlying pipe.
+                                writer.Flush();
+                                long responseBytes = simulation.CopyRawSnapshot(
+                                    request.Type,
+                                    pipe);
+                                pipe.Flush();
 
-                            Console.WriteLine(
-                                "[HOST IPC PERF] " + request.Type +
-                                " | Total: " + snapshotTimer.Elapsed.TotalMilliseconds.ToString("F1") + " ms" +
-                                " | Bytes streamed: " + responseBytes +
-                                " | Chunk size: 65536");
+                                Console.WriteLine(
+                                    "[HOST IPC PERF] " + request.Type +
+                                    " | Total: " + snapshotTimer.Elapsed.TotalMilliseconds.ToString("F1") + " ms" +
+                                    " | Bytes streamed: " + responseBytes +
+                                    " | Chunk size: 65536");
+                                if (isTfoSnapshot)
+                                    Console.WriteLine("[HOST TFO IPC] Response frame forwarded | Bytes=" +
+                                        responseBytes + " | ElapsedMs=" +
+                                        snapshotTimer.Elapsed.TotalMilliseconds.ToString("F1"));
+                            }
+                            catch (Exception ex)
+                            {
+                                if (isTfoSnapshot)
+                                    Console.WriteLine("[HOST TFO IPC] Forwarding failed | " + ex);
+                                throw;
+                            }
                             continue;
                         }
 
@@ -149,9 +165,10 @@ namespace OpenBVESimulationHost.Transport
                             request.Type,
                             handleTimer.Elapsed.TotalMilliseconds);
                     }
-                    catch (PartialFrameException)
+                    catch (PartialFrameException ex)
                     {
                         // Unreal received part of a frame: only a new connection recovers.
+                        Console.WriteLine("[HOST IPC] Partial response frame | " + ex.Message);
                         break;
                     }
                     catch (Exception ex)
