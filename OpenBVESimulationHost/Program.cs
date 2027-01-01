@@ -95,6 +95,18 @@ namespace OpenBVESimulationHost
                     othersThread.IsBackground = true;
                     othersThread.Start();
 
+                    // TFO object geometry and instances are published separately
+                    // from ordinary animated scenery.
+                    var tfoThread = new Thread(() =>
+                    {
+                        using (var tfoAdapter = new OpenBveSimulationAdapter("OpenBVE.Simulation.TFO"))
+                        {
+                            new NamedPipeHost(pipeName + ".TFO", tfoAdapter).Run(shutdown.Token);
+                        }
+                    });
+                    tfoThread.IsBackground = true;
+                    tfoThread.Start();
+
                     host.Run(shutdown.Token);
                 }
             }
