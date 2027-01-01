@@ -155,6 +155,17 @@ namespace OpenBve
 				}
 			}
 
+			var activeTFOMeshes = new HashSet<StaticObject>(TFOObjectCar.Keys
+				.Where(state => state != null && state.Prototype != null && state.Prototype.Mesh != null)
+				.Select(state => state.Prototype));
+			foreach (StaticObject cachedPrototype in TFOMeshDefinitionCache.Keys.ToList())
+			{
+				if (!activeTFOMeshes.Contains(cachedPrototype))
+				{
+					TFOMeshDefinitionCache.Remove(cachedPrototype);
+				}
+			}
+
 			// Prepare all TFO mesh definitions here, before BuildObjectSnapshot filters to visible parts.
 			// This means a newly visible TFO does not have to traverse its geometry on its spawn frame.
 			foreach (ObjectState state in TFOObjectCar.Keys)
