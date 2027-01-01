@@ -1734,9 +1734,13 @@ namespace OpenBve
 					LogTFOIpc("Snapshot unavailable | Renderer=null");
 					return new IpcResponse { Type = "tfoObjectSnapshot", Status = "unavailable", Message = "Renderer is not initialized.", SessionId = CurrentSessionId };
 				}
+				var tfoRequestClock = System.Diagnostics.Stopwatch.StartNew();
 				var manager = Program.TrainManager;
 				int tfoTrainCount = manager == null ? 0 : manager.TFOs.OfType<TrainBase>().Count();
+				var tfoPhaseClock = System.Diagnostics.Stopwatch.StartNew();
 				RefreshOtherTrainObjectMaps();
+				double mapRefreshMs = tfoPhaseClock.Elapsed.TotalMilliseconds;
+				tfoPhaseClock.Restart();
 				if (resetTFOChannel)
 				{
 					resetTFOChannel = false;
@@ -1748,17 +1752,37 @@ namespace OpenBve
 				var visibleTFOObjects = TFOObjectCar.Keys
 					.Where(state => state != null && state.Prototype != null && state.Prototype.Mesh != null && Program.Renderer.VisibleObjects.Objects.ContainsKey(state))
 					.ToList();
+				double visibilityMs = tfoPhaseClock.Elapsed.TotalMilliseconds;
+				tfoPhaseClock.Restart();
 				var liveTFO = new HashSet<ObjectState>(visibleTFOObjects);
 				foreach (var gone in new List<ObjectState>(SentTFO.Keys))
 					if (!liveTFO.Contains(gone)) SentTFO.Remove(gone);
+				double cleanupMs = tfoPhaseClock.Elapsed.TotalMilliseconds;
+				tfoPhaseClock.Restart();
 				StaticObjectSnapshot tfoSnapshot = BuildObjectSnapshot(visibleTFOObjects, false, null, TFOInstanceIds);
+				double buildMs = tfoPhaseClock.Elapsed.TotalMilliseconds;
+				tfoPhaseClock.Restart();
 				lock (StateLock) { tfoSnapshot.CarTransforms = latestOtherCars; }
+				double stateLockMs = tfoPhaseClock.Elapsed.TotalMilliseconds;
+				double totalMs = tfoRequestClock.Elapsed.TotalMilliseconds;
 				LogTFOIpc("Snapshot built | TFOTrains=" + tfoTrainCount +
 					" | MappedObjects=" + TFOObjectCar.Count +
 					" | VisibleObjects=" + visibleTFOObjects.Count +
 					" | Instances=" + (tfoSnapshot.Instances == null ? -1 : tfoSnapshot.Instances.Count) +
 					" | Meshes=" + (tfoSnapshot.MeshDefinitions == null ? -1 : tfoSnapshot.MeshDefinitions.Count) +
 					" | CarTransformValues=" + (tfoSnapshot.CarTransforms == null ? -1 : tfoSnapshot.CarTransforms.Length));
+				if (totalMs >= 100.0)
+				{
+					LogTFOIpc("Slow TFO snapshot phases | TotalMs=" + totalMs.ToString("F1") +
+						" | MapRefreshMs=" + mapRefreshMs.ToString("F1") +
+						" | VisibilityMs=" + visibilityMs.ToString("F1") +
+						" | CleanupMs=" + cleanupMs.ToString("F1") +
+						" | BuildMs=" + buildMs.ToString("F1") +
+						" | StateLockMs=" + stateLockMs.ToString("F1") +
+						" | VisibleObjects=" + visibleTFOObjects.Count +
+						" | Instances=" + (tfoSnapshot.Instances == null ? -1 : tfoSnapshot.Instances.Count) +
+						" | Meshes=" + (tfoSnapshot.MeshDefinitions == null ? -1 : tfoSnapshot.MeshDefinitions.Count));
+				}
 				return new IpcResponse { Type = "tfoObjectSnapshot", Status = "ok", SessionId = CurrentSessionId, DynamicObjects = tfoSnapshot };
 			}
 
