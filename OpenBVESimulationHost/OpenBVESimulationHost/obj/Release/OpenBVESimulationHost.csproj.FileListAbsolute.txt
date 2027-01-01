@@ -1,0 +1,6 @@
+C:\Users\jason\Documents\Unreal Projects\OpenBVESimulationHost\bin\Release\OpenBVESimulationHost.exe
+C:\Users\jason\Documents\Unreal Projects\OpenBVESimulationHost\bin\Release\OpenBVESimulationHost.pdb
+C:\Users\jason\Documents\Unreal Projects\OpenBVESimulationHost\obj\Release\OpenBVESimulationHost.csproj.AssemblyReference.cache
+C:\Users\jason\Documents\Unreal Projects\OpenBVESimulationHost\obj\Release\OpenBVESimulationHost.csproj.CoreCompileInputs.cache
+C:\Users\jason\Documents\Unreal Projects\OpenBVESimulationHost\obj\Release\OpenBVESimulationHost.exe
+C:\Users\jason\Documents\Unreal Projects\OpenBVESimulationHost\obj\Release\OpenBVESimulationHost.pdb
