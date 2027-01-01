@@ -1223,8 +1223,19 @@ void AOpenBVEIpcActor::PublishMergedDynamicAndTFOSnapshot(bool bNewDynamic, bool
         const TSharedRef<TJsonReader<>> Reader =
             TJsonReaderFactory<>::Create(*LatestDynamicObjectSnapshotJson);
         const TSharedPtr<FJsonObject>* DynamicDataField = nullptr;
-        if (!FJsonSerializer::Deserialize(Reader, DynamicRoot) || !DynamicRoot.IsValid() ||
-            !DynamicRoot->TryGetObjectField(TEXT("dynamicObjects"), DynamicDataField) ||
+        if (!FJsonSerializer::Deserialize(Reader, DynamicRoot) || !DynamicRoot.IsValid())
+        {
+            UE_LOG(LogTemp, Error,
+                TEXT("[OpenBVE IPC] Could not parse dynamic scenery snapshot; leaving its request pending."));
+            return;
+        }
+
+        // OpenBVE packs instances into base64 instanceData and clears the JSON
+        // instances array. Expand each channel before merging, otherwise the
+        // merge below silently drops every packed instance.
+        OpenBVEMeshStore::ExpandInstances(DynamicRoot);
+
+        if (!DynamicRoot->TryGetObjectField(TEXT("dynamicObjects"), DynamicDataField) ||
             DynamicDataField == nullptr || !DynamicDataField->IsValid())
         {
             UE_LOG(LogTemp, Error,
@@ -1239,8 +1250,18 @@ void AOpenBVEIpcActor::PublishMergedDynamicAndTFOSnapshot(bool bNewDynamic, bool
         const TSharedRef<TJsonReader<>> Reader =
             TJsonReaderFactory<>::Create(*LatestTFOObjectSnapshotJson);
         const TSharedPtr<FJsonObject>* TFODataField = nullptr;
-        if (!FJsonSerializer::Deserialize(Reader, TFORoot) || !TFORoot.IsValid() ||
-            !TFORoot->TryGetObjectField(TEXT("dynamicObjects"), TFODataField) ||
+        if (!FJsonSerializer::Deserialize(Reader, TFORoot) || !TFORoot.IsValid())
+        {
+            UE_LOG(LogTemp, Error,
+                TEXT("[OpenBVE IPC] Could not parse TFO snapshot; leaving its request pending."));
+            return;
+        }
+
+        // TFO snapshots use the same packed instanceData format as dynamic
+        // scenery. Expand them independently before combining their arrays.
+        OpenBVEMeshStore::ExpandInstances(TFORoot);
+
+        if (!TFORoot->TryGetObjectField(TEXT("dynamicObjects"), TFODataField) ||
             TFODataField == nullptr || !TFODataField->IsValid())
         {
             UE_LOG(LogTemp, Error,
