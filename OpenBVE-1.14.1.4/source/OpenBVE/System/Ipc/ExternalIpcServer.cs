@@ -167,6 +167,19 @@ namespace OpenBve
 				}
 			}
 
+			// Drop queued work for prototypes that have left the active TFO set.
+			if (PendingTFOTextures.Count > 0)
+			{
+				var activeTextureJobs = PendingTFOTextures
+					.Where(job => job != null && job.Prototype != null && activeTFOMeshes.Contains(job.Prototype))
+					.ToList();
+				PendingTFOTextures.Clear();
+				foreach (PendingTFOTextureRegistration job in activeTextureJobs)
+				{
+					PendingTFOTextures.Enqueue(job);
+				}
+			}
+
 			// Queue TFO definitions before visibility filtering, then prepare only a
 			// small number per frame. RegisterTexture may decode/copy pixel data, so
 			// doing every newly discovered prototype in one frame caused spawn stalls.
