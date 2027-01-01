@@ -2331,12 +2331,14 @@ namespace OpenBve
 			// Decode it here: the mesh definition naming it is only sent once.
 			Texture key = texture;
 			bool decodedHere = false;
+			var decodeClock = System.Diagnostics.Stopwatch.StartNew();
 			if ((texture.Size.X <= 0 || texture.Size.Y <= 0) && texture.Origin != null &&
 				texture.Origin.GetTexture(out Texture decoded) && decoded != null)
 			{
 				texture = decoded;
 				decodedHere = true;
 			}
+			decodeClock.Stop();
 
 			if (texture.Origin is PathOrigin pathOrigin)
 			{
@@ -2559,9 +2561,12 @@ namespace OpenBve
 				string hash = Convert.ToBase64String(hashBytes);
 				hashClock.Stop();
 				var outputClock = System.Diagnostics.Stopwatch.StartNew();
+				var outputLockWaitClock = System.Diagnostics.Stopwatch.StartNew();
 
 				lock (TextureLock)
 				{
+					outputLockWaitClock.Stop();
+					var outputWorkClock = System.Diagnostics.Stopwatch.StartNew();
 					string existingId;
 
 					if (TextureHashToId.TryGetValue(hash, out existingId))
@@ -2590,8 +2595,9 @@ namespace OpenBve
 						}
 
 						frameIds[frame] = existingId;
+						outputWorkClock.Stop();
 						outputClock.Stop();
-						LogTFOIpc("Texture export timing | Size=" + width + "x" + height + " | CacheHit=true | BytesMs=" + byteReadClock.Elapsed.TotalMilliseconds.ToString("F2") + " | ConvertMs=" + conversionClock.Elapsed.TotalMilliseconds.ToString("F2") + " | HashMs=" + hashClock.Elapsed.TotalMilliseconds.ToString("F2") + " | OutputMs=" + outputClock.Elapsed.TotalMilliseconds.ToString("F2") + " | TotalMs=" + exportClock.Elapsed.TotalMilliseconds.ToString("F2"));
+						LogTFOIpc("Texture export timing | Size=" + width + "x" + height + " | CacheHit=true | DecodeMs=" + decodeClock.Elapsed.TotalMilliseconds.ToString("F2") + " | BytesMs=" + byteReadClock.Elapsed.TotalMilliseconds.ToString("F2") + " | ConvertMs=" + conversionClock.Elapsed.TotalMilliseconds.ToString("F2") + " | HashMs=" + hashClock.Elapsed.TotalMilliseconds.ToString("F2") + " | OutputLockWaitMs=" + outputLockWaitClock.Elapsed.TotalMilliseconds.ToString("F2") + " | OutputWorkMs=" + outputWorkClock.Elapsed.TotalMilliseconds.ToString("F2") + " | OutputMs=" + outputClock.Elapsed.TotalMilliseconds.ToString("F2") + " | TotalMs=" + exportClock.Elapsed.TotalMilliseconds.ToString("F2"));
 						return existingId;
 					}
 
@@ -2657,8 +2663,9 @@ namespace OpenBve
 					}
 
 					registeredFrameIds[frame] = textureId;
+					outputWorkClock.Stop();
 					outputClock.Stop();
-					LogTFOIpc("Texture export timing | Size=" + width + "x" + height + " | CacheHit=false | BytesMs=" + byteReadClock.Elapsed.TotalMilliseconds.ToString("F2") + " | ConvertMs=" + conversionClock.Elapsed.TotalMilliseconds.ToString("F2") + " | HashMs=" + hashClock.Elapsed.TotalMilliseconds.ToString("F2") + " | OutputMs=" + outputClock.Elapsed.TotalMilliseconds.ToString("F2") + " | TotalMs=" + exportClock.Elapsed.TotalMilliseconds.ToString("F2"));
+					LogTFOIpc("Texture export timing | Size=" + width + "x" + height + " | CacheHit=false | DecodeMs=" + decodeClock.Elapsed.TotalMilliseconds.ToString("F2") + " | BytesMs=" + byteReadClock.Elapsed.TotalMilliseconds.ToString("F2") + " | ConvertMs=" + conversionClock.Elapsed.TotalMilliseconds.ToString("F2") + " | HashMs=" + hashClock.Elapsed.TotalMilliseconds.ToString("F2") + " | OutputLockWaitMs=" + outputLockWaitClock.Elapsed.TotalMilliseconds.ToString("F2") + " | OutputWorkMs=" + outputWorkClock.Elapsed.TotalMilliseconds.ToString("F2") + " | OutputMs=" + outputClock.Elapsed.TotalMilliseconds.ToString("F2") + " | TotalMs=" + exportClock.Elapsed.TotalMilliseconds.ToString("F2"));
 
 					return textureId;
 				}
