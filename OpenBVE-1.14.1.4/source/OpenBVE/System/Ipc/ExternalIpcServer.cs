@@ -154,6 +154,31 @@ namespace OpenBve
 					}
 				}
 			}
+
+			// Prepare all TFO mesh definitions here, before BuildObjectSnapshot filters to visible parts.
+			// This means a newly visible TFO does not have to traverse its geometry on its spawn frame.
+			foreach (ObjectState state in TFOObjectCar.Keys)
+			{
+				StaticObject prototype = state?.Prototype;
+				if (prototype == null || prototype.Mesh == null || TFOMeshDefinitionCache.ContainsKey(prototype))
+				{
+					continue;
+				}
+
+				if (!MeshIds.TryGetValue(prototype, out int meshId))
+				{
+					meshId = NextMeshId++;
+					MeshIds.Add(prototype, meshId);
+				}
+
+				var prepareClock = System.Diagnostics.Stopwatch.StartNew();
+				TFOMeshDefinitionCache.Add(prototype, BuildTFOMeshDefinition(prototype, meshId));
+				prepareClock.Stop();
+				LogTFOIpc("Mesh pre-cache | MeshId=" + meshId +
+					" | Vertices=" + prototype.Mesh.Vertices.Length +
+					" | Faces=" + prototype.Mesh.Faces.Length +
+					" | ElapsedMs=" + prepareClock.Elapsed.TotalMilliseconds.ToString("F2"));
+			}
 		}
 
 		private static int OtherCarKey(CarBase car)
@@ -266,6 +291,10 @@ namespace OpenBve
 	MeshIds = new Dictionary<StaticObject, int>();
 
 		private static int NextMeshId = 0;
+
+		// Geometry/material definitions for every TFO car part, prepared before visibility filtering.
+		private static readonly Dictionary<StaticObject, StaticMeshData> TFOMeshDefinitionCache =
+			new Dictionary<StaticObject, StaticMeshData>();
 
 		// Static mesh definitions are periodically resent because the server cannot
 		// know whether a large snapshot response reached Unreal successfully.
@@ -2940,83 +2969,21 @@ int meshId;
 							? ShouldSendTFOMeshDefinition(meshId)
 							: ShouldSendStaticMeshDefinition(meshId)))
 				{
-					var mesh = prototype.Mesh;
-	var meshData = new StaticMeshData
-	                   {
-		MeshId = meshId,
-Vertices = new List<double[]>(),
-Faces = new List<StaticFaceData>(),
-Materials = new List<StaticMaterialData>()
-                   }
-	;
-	
-	                  foreach (var vertex in mesh.Vertices)
-		                   {
-		meshData.Vertices.Add(new[] {
-                           Trim(vertex.Coordinates.X), Trim(vertex.Coordinates.Y), Trim(vertex.Coordinates.Z),
-                           Trim(vertex.TextureCoordinates.X), Trim(vertex.TextureCoordinates.Y)
-                       });
-		                   }
-	
-	                   foreach (var face in mesh.Faces)
-		                   {
-		var faceData = new StaticFaceData
-		                       {
-			MaterialIndex = face.Material,
-Flags = (int)face.Flags,
-Vertices = new List<StaticFaceVertexData>()
-                       }
-		;
-		                       foreach (var faceVertex in face.Vertices)
-			                       {
-			faceData.Vertices.Add(new StaticFaceVertexData
-			                           {
-				Index = faceVertex.Index,
-Normal = new[] { Trim(faceVertex.Normal.X), Trim(faceVertex.Normal.Y), Trim(faceVertex.Normal.Z) }
-                           });
-			                       }
-		meshData.Faces.Add(faceData);
-		                   }
-
-					foreach (var material in mesh.Materials)
+					StaticMeshData meshData;
+					if (ReferenceEquals(stableInstanceIds, TFOInstanceIds) &&
+						TFOMeshDefinitionCache.TryGetValue(prototype, out meshData))
 					{
-						meshData.Materials.Add(new StaticMaterialData
-						{
-							Color = new[] {
-			(int)material.Color.R,
-			(int)material.Color.G,
-			(int)material.Color.B,
-			(int)material.Color.A,
-			
-		},
-
-							EmissiveColor = new[]
-{
-	(int)material.EmissiveColor.R,
-	(int)material.EmissiveColor.G,
-	(int)material.EmissiveColor.B,
-	(int)material.EmissiveColor.A
-},
-							TransparentColor = new[]
-{
-	(int)material.TransparentColor.R,
-	(int)material.TransparentColor.G,
-	(int)material.TransparentColor.B
-},
-							Flags = (int)material.Flags,
-							BlendMode = (int)material.BlendMode,
-
-							HasDaytimeTexture = material.DaytimeTexture != null,
-							HasNighttimeTexture = material.NighttimeTexture != null,
-							HasLightMapTexture = material.LightMapTexture != null,
-
-							DaytimeTextureId = RegisterTexture(material.DaytimeTexture),
-							NighttimeTextureId = RegisterTexture(material.NighttimeTexture),
-							LightMapTextureId = null
-						});
+						result.MeshDefinitions.Add(meshData);
 					}
-				
-	result.MeshDefinitions.Add(meshData);
+					else
+					{
+						meshData = BuildTFOMeshDefinition(prototype, meshId);
+						result.MeshDefinitions.Add(meshData);
+						if (ReferenceEquals(stableInstanceIds, TFOInstanceIds))
+						{
+							TFOMeshDefinitionCache[prototype] = meshData;
+						}
+					}
 				}
 
 var matrix = state.ModelMatrix;
@@ -3095,6 +3062,7 @@ IsInterior =
 		{
 			MeshIds.Clear();
 			NextMeshId = 0;
+			TFOMeshDefinitionCache.Clear();
 			StaticInstanceIds.Clear();
 			NextStaticInstanceId = 0;
 			DynamicInstanceIds.Clear();
