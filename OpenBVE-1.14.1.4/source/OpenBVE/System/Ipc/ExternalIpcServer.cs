@@ -104,6 +104,44 @@ namespace OpenBve
 				.Where(t => t != null && t.Cars != null && t != TrainManagerBase.PlayerTrain);
 		}
 
+		private static void RefreshOtherTrainObjectMaps()
+		{
+			TrainObjectCar.Clear();
+			OtherStaticParts.Clear();
+			TFOObjectCar.Clear();
+			TFOStaticParts.Clear();
+			var manager = Program.TrainManager;
+			var tfoTrains = manager == null ? new HashSet<TrainBase>() : new HashSet<TrainBase>(manager.TFOs.OfType<TrainBase>());
+			foreach (var train in OtherTrains())
+			{
+				bool isTFO = tfoTrains.Contains(train);
+				foreach (var car in train.Cars)
+				{
+					if (car == null) continue;
+					var parts = new List<ObjectState>();
+					var unused = new HashSet<ObjectState>();
+					AddCarSectionObjects(parts, unused, car, CarSectionType.Exterior, false);
+					AddRunningGear(parts, car);
+					int key = OtherCarKey(car);
+					foreach (var part in parts)
+					{
+						TrainObjectCar[part] = key;
+						if (isTFO) TFOObjectCar[part] = key;
+					}
+					foreach (var element in car.CarSections.Values
+						.SelectMany(x => x.Groups ?? Enumerable.Empty<ElementsGroup>().ToArray())
+						.SelectMany(g => g.Elements ?? new AnimatedObject[0]))
+					{
+						if (element?.internalObject != null && IsStaticElement(element))
+						{
+							OtherStaticParts.Add(element.internalObject);
+							if (isTFO) TFOStaticParts.Add(element.internalObject);
+						}
+					}
+				}
+			}
+		}
+
 		private static int OtherCarKey(CarBase car)
 		{
 			if (!OtherCarKeys.TryGetValue(car, out int key))
@@ -245,6 +283,8 @@ namespace OpenBve
 		private static readonly Dictionary<ObjectState, int> DynamicInstanceIds =
 			new Dictionary<ObjectState, int>();
 		private static int NextDynamicInstanceId = 1000000;
+		private static readonly Dictionary<ObjectState, int> TFOInstanceIds = new Dictionary<ObjectState, int>();
+		private static int NextTFOInstanceId = 3000000;
 		private static readonly Dictionary<ObjectState, int> TrainInstanceIds =
 			new Dictionary<ObjectState, int>();
 		private static int NextTrainInstanceId = 0;
@@ -267,6 +307,14 @@ namespace OpenBve
 			SentDynamicMeshDefinitionTicks[meshId] = now;
 			return true;
 		}
+
+		private static bool ShouldSendTFOMeshDefinition(int meshId)
+		{
+			int now = Environment.TickCount;
+			if (SentTFOMeshDefinitionTicks.TryGetValue(meshId, out int lastSent) && unchecked(now - lastSent) < StaticMeshDefinitionResendMilliseconds) return false;
+			SentTFOMeshDefinitionTicks[meshId] = now;
+			return true;
+		}
 		private static readonly HashSet<ObjectState> StaticCabObjects = new HashSet<ObjectState>();
 		private static readonly Dictionary<ObjectState, int> SentStaticCab = new Dictionary<ObjectState, int>();
 
@@ -279,8 +327,10 @@ namespace OpenBve
 			public int Tick;
 		}
 		private static readonly Dictionary<ObjectState, SentScenery> SentDynamic = new Dictionary<ObjectState, SentScenery>();
+		private static readonly Dictionary<ObjectState, SentScenery> SentTFO = new Dictionary<ObjectState, SentScenery>();
+		private static readonly Dictionary<int, int> SentTFOMeshDefinitionTicks = new Dictionary<int, int>();
 
-		private static bool SceneryUnchanged(ObjectState state, int instanceId)
+		private static bool SceneryUnchanged(ObjectState state, int instanceId, bool bTFO = false)
 		{
 			var m = state.ModelMatrix;
 			double[] matrix =
@@ -292,14 +342,16 @@ namespace OpenBve
 			int blend = (int)state.DaytimeNighttimeBlend;
 			int now = Environment.TickCount;
 			// Resend every 2-4 s anyway, in case Unreal missed one; the offset spreads them out.
-			if (SentDynamic.TryGetValue(state, out SentScenery last) &&
+			var sentCache = bTFO ? SentTFO : SentDynamic;
+			var staticParts = bTFO ? TFOStaticParts : OtherStaticParts;
+			if (sentCache.TryGetValue(state, out SentScenery last) &&
 				ReferenceEquals(last.Prototype, state.Prototype) && last.Blend == blend &&
 				unchecked(now - last.Tick) < 2000 + instanceId % 20 * 100 &&
-				(OtherStaticParts.Contains(state) || matrix.SequenceEqual(last.Matrix)))
+				(staticParts.Contains(state) || matrix.SequenceEqual(last.Matrix)))
 			{
 				return true;
 			}
-			SentDynamic[state] = new SentScenery { Prototype = state.Prototype, Matrix = matrix, Blend = blend, Tick = now };
+			sentCache[state] = new SentScenery { Prototype = state.Prototype, Matrix = matrix, Blend = blend, Tick = now };
 			return false;
 		}
 
@@ -603,7 +655,7 @@ namespace OpenBve
 			{
 				get; set;
 			}
-			[DataMember(Name = "transparentColor")]
+			
 			public int[] TransparentColor
 			{
 				get; set;
@@ -616,15 +668,15 @@ namespace OpenBve
 {
 	get; set;
 }
- [DataMember(Name = "hasDaytimeTexture")] public bool HasDaytimeTexture
+ public bool HasDaytimeTexture
 {
 	get; set;
 }
- [DataMember(Name = "hasNighttimeTexture")] public bool HasNighttimeTexture
+ public bool HasNighttimeTexture
 {
 	get; set;
 }
- [DataMember(Name = "hasLightMapTexture")] public bool HasLightMapTexture
+ public bool HasLightMapTexture
 {
 	get; set;
 }
@@ -681,11 +733,11 @@ namespace OpenBve
 {
 	get; set;
 }
- [DataMember(Name = "animatedRotationYMatrix", EmitDefaultValue = false)] public double[] AnimatedRotationYMatrix
+ public double[] AnimatedRotationYMatrix
 {
 	get; set;
 }
- [DataMember(Name = "animatedRotationZMatrix", EmitDefaultValue = false)] public double[] AnimatedRotationZMatrix
+ public double[] AnimatedRotationZMatrix
 {
 	get; set;
 }
@@ -693,11 +745,11 @@ namespace OpenBve
 {
 	get; set;
 }
- [DataMember(Name = "startingDistance")] public double StartingDistance
+ public double StartingDistance
 {
 	get; set;
 }
- [DataMember(Name = "endingDistance")] public double EndingDistance
+ public double EndingDistance
 {
 	get; set;
 }
@@ -705,7 +757,7 @@ namespace OpenBve
 {
 	get; set;
 }
- [DataMember(Name = "disableShadowCasting")] public bool DisableShadowCasting
+ public bool DisableShadowCasting
 {
 	get; set;
 }
@@ -983,6 +1035,7 @@ namespace OpenBve
 			StartChannel(".Dynamic", "getDynamicObjectSnapshot");
 			StartChannel(".Train", "getTrainObjectSnapshot");
 			StartChannel(".Cab", "getCabObjectSnapshot");
+			StartChannel(".TFO", "getTFOObjectSnapshot");
 			StartChannel(".Others", "getOtherTrainStates");
 		}
 
@@ -1067,12 +1120,15 @@ namespace OpenBve
 		private static volatile bool resetDynamicChannel;
 		private static volatile bool resetTrainChannel;
 		private static volatile bool resetCabChannel;
+		private static volatile bool resetTFOChannel;
 		// Parts of other trains that move only with their car.
 		private static readonly HashSet<ObjectState> OtherStaticParts = new HashSet<ObjectState>();
 		private static readonly Dictionary<ObjectState, KeyValuePair<int, int>> SentStatic =
 			new Dictionary<ObjectState, KeyValuePair<int, int>>();
 		private static readonly HashSet<ObjectState> LiveStatic = new HashSet<ObjectState>();
 		private static readonly Dictionary<ObjectState, int> TrainObjectCar = new Dictionary<ObjectState, int>();
+		private static readonly Dictionary<ObjectState, int> TFOObjectCar = new Dictionary<ObjectState, int>();
+		private static readonly HashSet<ObjectState> TFOStaticParts = new HashSet<ObjectState>();
 
 		private static void StartChannel(string suffix, string requestType)
 		{
@@ -1104,6 +1160,10 @@ namespace OpenBve
 						else if (suffix == ".Cab")
 						{
 							resetCabChannel = true;
+						}
+						else if (suffix == ".TFO")
+						{
+							resetTFOChannel = true;
 						}
 						using (var reader = new StreamReader(pipe, Encoding.UTF8, false, 1024, true))
 						using (var writer = new StreamWriter(pipe, new UTF8Encoding(false), 65536, true))
@@ -1193,7 +1253,8 @@ namespace OpenBve
 								(request.Type == "getStaticObjectSnapshot" ||
 								 request.Type == "getTrainObjectSnapshot" ||
 								 request.Type == "getDynamicObjectSnapshot" ||
-								 request.Type == "getCabObjectSnapshot");
+								 request.Type == "getCabObjectSnapshot" ||
+								 request.Type == "getTFOObjectSnapshot");
 
 							System.Diagnostics.Stopwatch handleTimer =
 								System.Diagnostics.Stopwatch.StartNew();
@@ -1444,38 +1505,9 @@ namespace OpenBve
 					SentDynamicMeshDefinitionTicks.Clear();
 				}
 
-				// Which car of which other train each animated part belongs to.
-				TrainObjectCar.Clear();
-				OtherStaticParts.Clear();
-				foreach (var train in OtherTrains())
-				{
-					foreach (var car in train.Cars)
-					{
-						if (car == null)
-						{
-							continue;
-						}
-
-						var parts = new List<ObjectState>();
-						var unused = new HashSet<ObjectState>();
-						AddCarSectionObjects(parts, unused, car, CarSectionType.Exterior, false);
-						AddRunningGear(parts, car);
-						foreach (var part in parts)
-						{
-							TrainObjectCar[part] = OtherCarKey(car);
-						}
-
-						foreach (var element in car.CarSections.Values
-							.SelectMany(x => x.Groups ?? Enumerable.Empty<ElementsGroup>().ToArray())
-							.SelectMany(g => g.Elements ?? new AnimatedObject[0]))
-						{
-							if (element?.internalObject != null && IsStaticElement(element))
-							{
-								OtherStaticParts.Add(element.internalObject);
-							}
-						}
-					}
-				}
+				// Refresh car ownership and static/animated classification for AI trains and TFOs.
+				RefreshOtherTrainObjectMaps();
+				visibleDynamicObjects.RemoveAll(state => TFOObjectCar.ContainsKey(state));
 
 				// Forget parts that left view, so they are sent again when they return.
 				var visible = new HashSet<ObjectState>(visibleDynamicObjects);
@@ -1505,6 +1537,30 @@ namespace OpenBve
 					SessionId = CurrentSessionId,
 					DynamicObjects = dynamicSnapshot
 				};
+			}
+
+			if (request.Type == "getTFOObjectSnapshot")
+			{
+				if (Program.Renderer == null)
+					return new IpcResponse { Type = "tfoObjectSnapshot", Status = "unavailable", SessionId = CurrentSessionId };
+				RefreshOtherTrainObjectMaps();
+				if (resetTFOChannel)
+				{
+					resetTFOChannel = false;
+					TFOInstanceIds.Clear();
+					NextTFOInstanceId = 3000000;
+					SentTFO.Clear();
+					SentTFOMeshDefinitionTicks.Clear();
+				}
+				var visibleTFOObjects = TFOObjectCar.Keys
+					.Where(state => state != null && state.Prototype != null && state.Prototype.Mesh != null && Program.Renderer.VisibleObjects.Objects.ContainsKey(state))
+					.ToList();
+				var liveTFO = new HashSet<ObjectState>(visibleTFOObjects);
+				foreach (var gone in new List<ObjectState>(SentTFO.Keys))
+					if (!liveTFO.Contains(gone)) SentTFO.Remove(gone);
+				StaticObjectSnapshot tfoSnapshot = BuildObjectSnapshot(visibleTFOObjects, false, null, TFOInstanceIds);
+				lock (StateLock) { tfoSnapshot.CarTransforms = latestOtherCars; }
+				return new IpcResponse { Type = "tfoObjectSnapshot", Status = "ok", SessionId = CurrentSessionId, DynamicObjects = tfoSnapshot };
 			}
 
 			if (request.Type == "getTrainObjectSnapshot")
@@ -2741,7 +2797,9 @@ namespace OpenBve
 							? NextTrainInstanceId++
 							: ReferenceEquals(stableInstanceIds, CabInstanceIds)
 								? NextCabInstanceId++
-								: NextDynamicInstanceId++;
+								: ReferenceEquals(stableInstanceIds, TFOInstanceIds)
+									? NextTFOInstanceId++
+									: NextDynamicInstanceId++;
 					stableInstanceIds.Add(state, currentInstanceId);
 				}
 
@@ -2778,14 +2836,14 @@ namespace OpenBve
 					}
 				}
 
-				if (ReferenceEquals(stableInstanceIds, DynamicInstanceIds))
+				if (ReferenceEquals(stableInstanceIds, DynamicInstanceIds) || ReferenceEquals(stableInstanceIds, TFOInstanceIds))
 				{
 					if (result.ActiveInstanceIds == null)
 					{
 						result.ActiveInstanceIds = new List<int>();
 					}
 					result.ActiveInstanceIds.Add(currentInstanceId);
-					if (SceneryUnchanged(state, currentInstanceId))
+					if (SceneryUnchanged(state, currentInstanceId, ReferenceEquals(stableInstanceIds, TFOInstanceIds)))
 					{
 						continue;
 					}
@@ -2827,7 +2885,9 @@ int meshId;
 						? SentTrainMeshIds.Add(meshId)
 						: ReferenceEquals(stableInstanceIds, DynamicInstanceIds)
 						? ShouldSendDynamicMeshDefinition(meshId)
-						: ShouldSendStaticMeshDefinition(meshId)))
+						: ReferenceEquals(stableInstanceIds, TFOInstanceIds)
+							? ShouldSendTFOMeshDefinition(meshId)
+							: ShouldSendStaticMeshDefinition(meshId)))
 				{
 					var mesh = prototype.Mesh;
 	var meshData = new StaticMeshData
@@ -2842,8 +2902,8 @@ Materials = new List<StaticMaterialData>()
 	                  foreach (var vertex in mesh.Vertices)
 		                   {
 		meshData.Vertices.Add(new[] {
-                           vertex.Coordinates.X, vertex.Coordinates.Y, vertex.Coordinates.Z,
-                           (double)vertex.TextureCoordinates.X, (double)vertex.TextureCoordinates.Y
+                           Trim(vertex.Coordinates.X), Trim(vertex.Coordinates.Y), Trim(vertex.Coordinates.Z),
+                           Trim(vertex.TextureCoordinates.X), Trim(vertex.TextureCoordinates.Y)
                        });
 		                   }
 	
@@ -2861,7 +2921,7 @@ Vertices = new List<StaticFaceVertexData>()
 			faceData.Vertices.Add(new StaticFaceVertexData
 			                           {
 				Index = faceVertex.Index,
-Normal = new[] { faceVertex.Normal.X, faceVertex.Normal.Y, faceVertex.Normal.Z }
+Normal = new[] { Trim(faceVertex.Normal.X), Trim(faceVertex.Normal.Y), Trim(faceVertex.Normal.Z) }
                            });
 			                       }
 		meshData.Faces.Add(faceData);
@@ -2919,30 +2979,30 @@ var matrix = state.ModelMatrix;
                {
 	InstanceId = currentInstanceId,
 	MeshId = meshId,
-CarIndex = !ReferenceEquals(stableInstanceIds, StaticInstanceIds) && TrainObjectCar.TryGetValue(state, out int carOfObject)
-	? carOfObject
-	: -1,
+CarIndex = ReferenceEquals(stableInstanceIds, TFOInstanceIds)
+	? (TFOObjectCar.TryGetValue(state, out int tfoCar) ? tfoCar : -1)
+	: (!ReferenceEquals(stableInstanceIds, StaticInstanceIds) && TrainObjectCar.TryGetValue(state, out int carOfObject) ? carOfObject : -1),
 TextureOffset = state.TextureTranslation.Row3.X == 0.0 && state.TextureTranslation.Row3.Y == 0.0
 	? null
 	: new double[] { state.TextureTranslation.Row3.X, state.TextureTranslation.Row3.Y },
-WorldPosition = new[] { state.WorldPosition.X, state.WorldPosition.Y, state.WorldPosition.Z },
+WorldPosition = new[] { Trim(state.WorldPosition.X), Trim(state.WorldPosition.Y), Trim(state.WorldPosition.Z) },
 ModelMatrix = new[] {
-                       matrix.Row0.X, matrix.Row0.Y, matrix.Row0.Z, matrix.Row0.W,
-                       matrix.Row1.X, matrix.Row1.Y, matrix.Row1.Z, matrix.Row1.W,
-                       matrix.Row2.X, matrix.Row2.Y, matrix.Row2.Z, matrix.Row2.W,
-                       matrix.Row3.X, matrix.Row3.Y, matrix.Row3.Z, matrix.Row3.W
+                       Trim(matrix.Row0.X), Trim(matrix.Row0.Y), Trim(matrix.Row0.Z), Trim(matrix.Row0.W),
+                       Trim(matrix.Row1.X), Trim(matrix.Row1.Y), Trim(matrix.Row1.Z), Trim(matrix.Row1.W),
+                       Trim(matrix.Row2.X), Trim(matrix.Row2.Y), Trim(matrix.Row2.Z), Trim(matrix.Row2.W),
+                       Trim(matrix.Row3.X), Trim(matrix.Row3.Y), Trim(matrix.Row3.Z), Trim(matrix.Row3.W)
                    },
 AnimatedRotationMatrix = interiorObjects == null || !interiorObjects.Contains(state) ? null : new[] {
-                       animatedRotation.Row0.X, animatedRotation.Row0.Y, animatedRotation.Row0.Z, animatedRotation.Row0.W,
-                       animatedRotation.Row1.X, animatedRotation.Row1.Y, animatedRotation.Row1.Z, animatedRotation.Row1.W,
-                       animatedRotation.Row2.X, animatedRotation.Row2.Y, animatedRotation.Row2.Z, animatedRotation.Row2.W,
-                       animatedRotation.Row3.X, animatedRotation.Row3.Y, animatedRotation.Row3.Z, animatedRotation.Row3.W
+                       Trim(animatedRotation.Row0.X), Trim(animatedRotation.Row0.Y), Trim(animatedRotation.Row0.Z), Trim(animatedRotation.Row0.W),
+                       Trim(animatedRotation.Row1.X), Trim(animatedRotation.Row1.Y), Trim(animatedRotation.Row1.Z), Trim(animatedRotation.Row1.W),
+                       Trim(animatedRotation.Row2.X), Trim(animatedRotation.Row2.Y), Trim(animatedRotation.Row2.Z), Trim(animatedRotation.Row2.W),
+                       Trim(animatedRotation.Row3.X), Trim(animatedRotation.Row3.Y), Trim(animatedRotation.Row3.Z), Trim(animatedRotation.Row3.W)
                    },
 AnimatedRotationXMatrix = interiorObjects == null || !interiorObjects.Contains(state) ? null : new[] {
-                       animatedRotationX.Row0.X, animatedRotationX.Row0.Y, animatedRotationX.Row0.Z, animatedRotationX.Row0.W,
-                       animatedRotationX.Row1.X, animatedRotationX.Row1.Y, animatedRotationX.Row1.Z, animatedRotationX.Row1.W,
-                       animatedRotationX.Row2.X, animatedRotationX.Row2.Y, animatedRotationX.Row2.Z, animatedRotationX.Row2.W,
-                       animatedRotationX.Row3.X, animatedRotationX.Row3.Y, animatedRotationX.Row3.Z, animatedRotationX.Row3.W
+                       Trim(animatedRotationX.Row0.X), Trim(animatedRotationX.Row0.Y), Trim(animatedRotationX.Row0.Z), Trim(animatedRotationX.Row0.W),
+                       Trim(animatedRotationX.Row1.X), Trim(animatedRotationX.Row1.Y), Trim(animatedRotationX.Row1.Z), Trim(animatedRotationX.Row1.W),
+                       Trim(animatedRotationX.Row2.X), Trim(animatedRotationX.Row2.Y), Trim(animatedRotationX.Row2.Z), Trim(animatedRotationX.Row2.W),
+                       Trim(animatedRotationX.Row3.X), Trim(animatedRotationX.Row3.Y), Trim(animatedRotationX.Row3.Z), Trim(animatedRotationX.Row3.W)
                    },
 AnimatedRotationYMatrix = null,
 AnimatedRotationZMatrix = null,
@@ -2963,6 +3023,12 @@ IsInterior =
 
            return result;
        }
+
+		// Six decimals is a micrometre; full doubles only made the JSON longer.
+		private static double Trim(double value)
+		{
+			return Math.Round(value, 6);
+		}
 
 		private static void ResetTextureRegistry()
 		{
@@ -2986,6 +3052,10 @@ IsInterior =
 			NextTrainInstanceId = 0;
 			CabInstanceIds.Clear();
 			NextCabInstanceId = 2000000;
+			TFOInstanceIds.Clear();
+			NextTFOInstanceId = 3000000;
+			SentTFO.Clear();
+			SentTFOMeshDefinitionTicks.Clear();
 			SentMeshIds.Clear();
 
 			SentStaticMeshDefinitionTicks.Clear();
