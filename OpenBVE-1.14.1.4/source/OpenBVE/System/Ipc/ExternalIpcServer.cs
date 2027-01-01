@@ -166,12 +166,30 @@ namespace OpenBve
 				}
 			}
 
-			// Prepare all TFO mesh definitions here, before BuildObjectSnapshot filters to visible parts.
-			// This means a newly visible TFO does not have to traverse its geometry on its spawn frame.
+			// Queue TFO definitions before visibility filtering, then prepare only a
+			// small number per frame. RegisterTexture may decode/copy pixel data, so
+			// doing every newly discovered prototype in one frame caused spawn stalls.
 			foreach (ObjectState state in TFOObjectCar.Keys)
 			{
 				StaticObject prototype = state?.Prototype;
-				if (prototype == null || prototype.Mesh == null || TFOMeshDefinitionCache.ContainsKey(prototype))
+				if (prototype == null || prototype.Mesh == null ||
+					TFOMeshDefinitionCache.ContainsKey(prototype) ||
+					!QueuedTFOMeshDefinitions.Add(prototype))
+				{
+					continue;
+				}
+				PendingTFOMeshDefinitions.Enqueue(prototype);
+			}
+
+			int preparedThisFrame = 0;
+			var preparationClock = System.Diagnostics.Stopwatch.StartNew();
+			while (preparedThisFrame < TFOMeshPreparationBudgetPerFrame &&
+				PendingTFOMeshDefinitions.Count > 0)
+			{
+				StaticObject prototype = PendingTFOMeshDefinitions.Dequeue();
+				QueuedTFOMeshDefinitions.Remove(prototype);
+				if (prototype == null || prototype.Mesh == null ||
+					!activeTFOMeshes.Contains(prototype) || TFOMeshDefinitionCache.ContainsKey(prototype))
 				{
 					continue;
 				}
@@ -182,13 +200,21 @@ namespace OpenBve
 					MeshIds.Add(prototype, meshId);
 				}
 
-				var prepareClock = System.Diagnostics.Stopwatch.StartNew();
+				var meshClock = System.Diagnostics.Stopwatch.StartNew();
 				TFOMeshDefinitionCache.Add(prototype, BuildTFOMeshDefinition(prototype, meshId));
-				prepareClock.Stop();
+				meshClock.Stop();
+				preparedThisFrame++;
 				LogTFOIpc("Mesh pre-cache | MeshId=" + meshId +
 					" | Vertices=" + prototype.Mesh.Vertices.Length +
 					" | Faces=" + prototype.Mesh.Faces.Length +
-					" | ElapsedMs=" + prepareClock.Elapsed.TotalMilliseconds.ToString("F2"));
+					" | ElapsedMs=" + meshClock.Elapsed.TotalMilliseconds.ToString("F2"));
+			}
+			preparationClock.Stop();
+			if (preparedThisFrame > 0)
+			{
+				LogTFOIpc("Mesh pre-cache frame | Prepared=" + preparedThisFrame +
+					" | Pending=" + PendingTFOMeshDefinitions.Count +
+					" | ElapsedMs=" + preparationClock.Elapsed.TotalMilliseconds.ToString("F2"));
 			}
 		}
 
@@ -306,6 +332,11 @@ namespace OpenBve
 		// Geometry/material definitions for every TFO car part, prepared before visibility filtering.
 		private static readonly Dictionary<StaticObject, StaticMeshData> TFOMeshDefinitionCache =
 			new Dictionary<StaticObject, StaticMeshData>();
+		// TFO mesh/texture preparation is spread across frames to avoid a large
+		// synchronous burst when a train is first discovered.
+		private static readonly Queue<StaticObject> PendingTFOMeshDefinitions = new Queue<StaticObject>();
+		private static readonly HashSet<StaticObject> QueuedTFOMeshDefinitions = new HashSet<StaticObject>();
+		private const int TFOMeshPreparationBudgetPerFrame = 1;
 
 		// Static mesh definitions are periodically resent because the server cannot
 		// know whether a large snapshot response reached Unreal successfully.
@@ -2969,31 +3000,32 @@ int meshId;
 					MeshIds.Add(prototype, meshId);
 				}
 
-				// The Unreal importer caches definitions by meshId for the whole connection,
-				// so each is sent once. Resending them made snapshots tens of megabytes.
+				bool isTFOInstance = ReferenceEquals(stableInstanceIds, TFOInstanceIds);
+				StaticMeshData cachedTFOMesh = null;
+				if (isTFOInstance && !TFOMeshDefinitionCache.TryGetValue(prototype, out cachedTFOMesh))
+				{
+					// Its definition is still being prepared incrementally. Do not send
+					// an instance whose mesh has not yet been exported to Unreal.
+					continue;
+				}
+
+				// The Unreal importer caches definitions by meshId for the whole connection.
 				if (includedMeshDefinitionIds.Add(meshId) &&
 					((ReferenceEquals(stableInstanceIds, TrainInstanceIds) || ReferenceEquals(stableInstanceIds, CabInstanceIds))
 						? SentTrainMeshIds.Add(meshId)
 						: ReferenceEquals(stableInstanceIds, DynamicInstanceIds)
 						? ShouldSendDynamicMeshDefinition(meshId)
-						: ReferenceEquals(stableInstanceIds, TFOInstanceIds)
+						: isTFOInstance
 							? ShouldSendTFOMeshDefinition(meshId)
 							: ShouldSendStaticMeshDefinition(meshId)))
 				{
-					StaticMeshData meshData;
-					if (ReferenceEquals(stableInstanceIds, TFOInstanceIds) &&
-						TFOMeshDefinitionCache.TryGetValue(prototype, out meshData))
+					if (isTFOInstance)
 					{
-						result.MeshDefinitions.Add(meshData);
+						result.MeshDefinitions.Add(cachedTFOMesh);
 					}
 					else
 					{
-						meshData = BuildTFOMeshDefinition(prototype, meshId);
-						result.MeshDefinitions.Add(meshData);
-						if (ReferenceEquals(stableInstanceIds, TFOInstanceIds))
-						{
-							TFOMeshDefinitionCache[prototype] = meshData;
-						}
+						result.MeshDefinitions.Add(BuildTFOMeshDefinition(prototype, meshId));
 					}
 				}
 
@@ -3134,6 +3166,8 @@ IsInterior =
 			MeshIds.Clear();
 			NextMeshId = 0;
 			TFOMeshDefinitionCache.Clear();
+			PendingTFOMeshDefinitions.Clear();
+			QueuedTFOMeshDefinitions.Clear();
 			StaticInstanceIds.Clear();
 			NextStaticInstanceId = 0;
 			DynamicInstanceIds.Clear();
