@@ -5060,6 +5060,25 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         Root->TryGetStringField(TEXT("type"), ResponseType);
         Root->TryGetStringField(TEXT("status"), ResponseStatus);
 
+        if (ResponseType == TEXT("texture") &&
+            ResponseStatus == TEXT("pending"))
+        {
+            FString PendingTextureId;
+            Root->TryGetStringField(TEXT("textureId"), PendingTextureId);
+            if (!PendingTextureId.IsEmpty())
+            {
+                TextureRequestLastSentSeconds.Add(PendingTextureId, FPlatformTime::Seconds());
+                if (int32* Attempts = TextureRequestAttempts.Find(PendingTextureId))
+                {
+                    *Attempts = FMath::Max(0, *Attempts - 1);
+                }
+                UE_LOG(LogTemp, Verbose,
+                    TEXT("[OpenBVE Textures] Export pending; retry deferred: %s"),
+                    *PendingTextureId);
+            }
+            return true;
+        }
+
         if (ResponseType != TEXT("texture") ||
             ResponseStatus != TEXT("ok"))
         {
