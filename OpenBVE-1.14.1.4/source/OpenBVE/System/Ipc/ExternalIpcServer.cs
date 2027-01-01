@@ -582,6 +582,10 @@ namespace OpenBve
 		{
 			get; set;
 		}
+			/// <summary>Instances packed as binary records (base64) in place of the list.</summary>
+			[DataMember(Name = "instanceData", EmitDefaultValue = false)]
+			public string InstanceData { get; set; }
+
 			[DataMember(Name = "instances")]
 		public List<StaticObjectInstanceData> Instances
 		{
@@ -597,12 +601,12 @@ namespace OpenBve
 	{
 		get; set;
 	}
-			[DataMember(Name = "vertices")]
+			// Sent in the binary section, not in the JSON.
 	public List<double[]> Vertices
 	{
 		get; set;
 	}
-			[DataMember(Name = "faces")]
+			// Sent in the binary section, not in the JSON.
 	public List<StaticFaceData> Faces
 	{
 		get; set;
@@ -1176,7 +1180,8 @@ namespace OpenBve
 								IpcResponse response = request != null && request.Type == requestType
 									? Dispatch(request)
 									: new IpcResponse { Type = "error", Status = "error", Message = "This pipe only accepts " + requestType + "." };
-								writer.WriteLine(Serialize(response));
+								PackInstances(response);
+								WriteFrame(pipe, Serialize(response), response);
 							}
 						}
 					}
@@ -1266,6 +1271,7 @@ namespace OpenBve
 							System.Diagnostics.Stopwatch serializeTimer =
 								System.Diagnostics.Stopwatch.StartNew();
 
+							PackInstances(response);
 							string responseJson = Serialize(response);
 
 							double serializeMs = serializeTimer.Elapsed.TotalMilliseconds;
@@ -1275,7 +1281,7 @@ namespace OpenBve
 
 
 							// Existing response transmission
-							writer.WriteLine(responseJson);
+							WriteFrame(pipe, responseJson, response);
 							
 
 							double writeMs = writeTimer.Elapsed.TotalMilliseconds;
@@ -3076,6 +3082,153 @@ IsInterior =
 			{
 				return (T)serializer.ReadObject(stream);
 			}
+		}
+
+		// Response frame: payload length (4 bytes, little-endian), type (1 byte), payload.
+		// Type 1: UTF-8 JSON. Type 2: JSON length (4 bytes), JSON, then mesh geometry.
+		private const byte FrameJson = 1;
+		private const byte FrameJsonAndMeshes = 2;
+
+		// Record: instanceId, meshId, carIndex, blend (int32), flags (byte), position (3 double),
+		// model matrix (16 float, then translation as 3 double), then the optional arrays
+		// named by the flags. Read by OpenBVEMeshStore::ExpandInstances in Unreal.
+		private static void PackInstances(IpcResponse response)
+		{
+			foreach (StaticObjectSnapshot snapshot in new[]
+				{ response?.StaticObjects, response?.TrainObjects, response?.DynamicObjects })
+			{
+				if (snapshot?.Instances == null || snapshot.Instances.Count == 0)
+				{
+					continue;
+				}
+
+				MemoryStream stream = new MemoryStream(snapshot.Instances.Count * 140);
+				BinaryWriter writer = new BinaryWriter(stream);
+				writer.Write(snapshot.Instances.Count);
+				foreach (StaticObjectInstanceData instance in snapshot.Instances)
+				{
+					int flags = (instance.IsInterior ? 1 : 0) |
+						(instance.AnimatedRotationMatrix?.Length == 16 ? 2 : 0) |
+						(instance.AnimatedRotationXMatrix?.Length == 16 ? 4 : 0) |
+						(instance.AnimatedRotationXDirection?.Length == 3 ? 8 : 0) |
+						(instance.TextureOffset?.Length == 2 ? 16 : 0);
+					writer.Write(instance.InstanceId);
+					writer.Write(instance.MeshId);
+					writer.Write(instance.CarIndex);
+					writer.Write(instance.DaytimeNighttimeBlend);
+					writer.Write((byte)flags);
+					WriteDoubles(writer, instance.WorldPosition, 0, 3);
+					for (int i = 0; i < 16; i++)
+					{
+						writer.Write((float)instance.ModelMatrix[i]);
+					}
+
+					// World translation needs more precision than a float has.
+					WriteDoubles(writer, instance.ModelMatrix, 12, 3);
+					if ((flags & 2) != 0) WriteDoubles(writer, instance.AnimatedRotationMatrix, 0, 16);
+					if ((flags & 4) != 0) WriteDoubles(writer, instance.AnimatedRotationXMatrix, 0, 16);
+					if ((flags & 8) != 0) WriteDoubles(writer, instance.AnimatedRotationXDirection, 0, 3);
+					if ((flags & 16) != 0) WriteDoubles(writer, instance.TextureOffset, 0, 2);
+				}
+
+				snapshot.InstanceData = Convert.ToBase64String(stream.GetBuffer(), 0, (int)stream.Length);
+				snapshot.Instances = new List<StaticObjectInstanceData>();
+			}
+		}
+
+		private static void WriteDoubles(BinaryWriter writer, double[] values, int first, int count)
+		{
+			for (int i = first; i < first + count; i++)
+			{
+				writer.Write(values[i]);
+			}
+		}
+
+		private static void WriteFrame(Stream stream, string json, IpcResponse response)
+		{
+			byte[] text = Encoding.UTF8.GetBytes(json);
+			byte[] meshes = BuildMeshSection(response);
+			int length = meshes == null ? text.Length : 4 + text.Length + meshes.Length;
+
+			// BinaryWriter writes little-endian. Buffer the small header parts together.
+			MemoryStream header = new MemoryStream(9);
+			BinaryWriter writer = new BinaryWriter(header);
+			writer.Write(length);
+			writer.Write(meshes == null ? FrameJson : FrameJsonAndMeshes);
+			if (meshes != null)
+			{
+				writer.Write(text.Length);
+			}
+
+			header.WriteTo(stream);
+			stream.Write(text, 0, text.Length);
+			if (meshes != null)
+			{
+				stream.Write(meshes, 0, meshes.Length);
+			}
+
+			stream.Flush();
+		}
+
+		// Mesh count, then for each: meshId, byte length, geometry. Floats and ints are 4 bytes.
+		private static byte[] BuildMeshSection(IpcResponse response)
+		{
+			List<StaticMeshData> meshes = new List<StaticMeshData>();
+			foreach (StaticObjectSnapshot snapshot in new[]
+				{ response?.StaticObjects, response?.TrainObjects, response?.DynamicObjects })
+			{
+				if (snapshot?.MeshDefinitions != null)
+				{
+					meshes.AddRange(snapshot.MeshDefinitions);
+				}
+			}
+
+			if (meshes.Count == 0)
+			{
+				return null;
+			}
+
+			MemoryStream stream = new MemoryStream();
+			BinaryWriter writer = new BinaryWriter(stream);
+			writer.Write(meshes.Count);
+			foreach (StaticMeshData mesh in meshes)
+			{
+				writer.Write(mesh.MeshId);
+				long lengthPosition = stream.Position;
+				writer.Write(0); // patched below
+
+				writer.Write(mesh.Vertices.Count);
+				foreach (double[] vertex in mesh.Vertices)
+				{
+					// x, y, z, u, v
+					for (int i = 0; i < 5; i++)
+					{
+						writer.Write((float)vertex[i]);
+					}
+				}
+
+				writer.Write(mesh.Faces.Count);
+				foreach (StaticFaceData face in mesh.Faces)
+				{
+					writer.Write(face.MaterialIndex);
+					writer.Write(face.Flags);
+					writer.Write(face.Vertices.Count);
+					foreach (StaticFaceVertexData corner in face.Vertices)
+					{
+						writer.Write(corner.Index);
+						writer.Write((float)corner.Normal[0]);
+						writer.Write((float)corner.Normal[1]);
+						writer.Write((float)corner.Normal[2]);
+					}
+				}
+
+				long end = stream.Position;
+				stream.Position = lengthPosition;
+				writer.Write((int)(end - lengthPosition - 4));
+				stream.Position = end;
+			}
+
+			return stream.ToArray();
 		}
 
 		private static string Serialize<T>(T value)
