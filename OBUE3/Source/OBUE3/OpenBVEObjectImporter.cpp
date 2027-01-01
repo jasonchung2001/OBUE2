@@ -2258,6 +2258,10 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         Snapshot = Root;
     }
 
+    FString SnapshotMode;
+    const bool bIncrementalStaticSnapshot = !bTrainSnapshot && !bDynamicSnapshot && !bCabSnapshot &&
+        Snapshot->TryGetStringField(TEXT("snapshotMode"), SnapshotMode) && SnapshotMode.Equals(TEXT("delta"), ESearchCase::IgnoreCase);
+
     // Apply time-sensitive environment state immediately after JSON parsing,
     // before geometry or texture readiness can hold this snapshot for many frames.
     if (!bTrainSnapshot && !bDynamicSnapshot &&
@@ -4780,7 +4784,17 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
     }
 
     TArray<int32> RemovedInstanceIds;
-    if (bDynamicSnapshot)
+    if (bIncrementalStaticSnapshot)
+    {
+        const TArray<TSharedPtr<FJsonValue>>* LifecycleRemovedIds = nullptr;
+        if (Snapshot->TryGetArrayField(TEXT("lifecycleRemovedInstanceIds"), LifecycleRemovedIds) && LifecycleRemovedIds)
+        {
+            for (const TSharedPtr<FJsonValue>& RemovedValue : *LifecycleRemovedIds)
+                if (RemovedValue.IsValid() && RemovedValue->Type == EJson::Number)
+                    RemovedInstanceIds.AddUnique(static_cast<int32>(RemovedValue->AsNumber()));
+        }
+    }
+    else if (bDynamicSnapshot)
     {
         for (const TPair<int32, FDynamicInstanceLocation>& Pair : DynamicInstanceLocations)
             if (!SnapshotInstanceIds.Contains(Pair.Key)) RemovedInstanceIds.Add(Pair.Key);
@@ -4805,12 +4819,15 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         MinDayNightBlend,
         MaxDayNightBlend
     );
-    for (const TPair<int32, TObjectPtr<UProceduralMeshComponent>>& Pair
-        : TargetComponentsByInstanceId)
+    if (!bIncrementalStaticSnapshot)
     {
-        if ((bCabSnapshot && Pair.Key >= 2000000 && !SnapshotInstanceIds.Contains(Pair.Key)) || (!bCabSnapshot && bTrainSnapshot && Pair.Key < 2000000 && !SnapshotInstanceIds.Contains(Pair.Key)) || (!bTrainSnapshot && !bCabSnapshot && !SnapshotInstanceIds.Contains(Pair.Key)))
+        for (const TPair<int32, TObjectPtr<UProceduralMeshComponent>>& Pair
+            : TargetComponentsByInstanceId)
         {
-            RemovedInstanceIds.Add(Pair.Key);
+            if ((bCabSnapshot && Pair.Key >= 2000000 && !SnapshotInstanceIds.Contains(Pair.Key)) || (!bCabSnapshot && bTrainSnapshot && Pair.Key < 2000000 && !SnapshotInstanceIds.Contains(Pair.Key)) || (!bTrainSnapshot && !bCabSnapshot && !SnapshotInstanceIds.Contains(Pair.Key)))
+            {
+                RemovedInstanceIds.Add(Pair.Key);
+            }
         }
     }
 
