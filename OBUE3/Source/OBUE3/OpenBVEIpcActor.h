@@ -317,6 +317,7 @@ private:
 
     bool bPendingDynamicMerge = false;
     bool bPendingTFOMerge = false;
+    bool bPublishedSnapshotIncludesTFO = false;
 
     FOpenBVEIpcWorker* Worker = nullptr;
 
