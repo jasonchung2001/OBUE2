@@ -517,6 +517,15 @@ namespace OpenBve
 			new Dictionary<int, int>();
 		private const int StaticMeshDefinitionResendMilliseconds = 10000;
 
+		private const double StaticUpdateBuildBudgetMilliseconds = 20.0;
+
+		private static bool NeedsStaticMeshDefinition(StaticObject prototype)
+		{
+			return !MeshIds.TryGetValue(prototype, out int meshId) ||
+				!SentStaticMeshDefinitionTicks.TryGetValue(meshId, out int lastSent) ||
+				unchecked(Environment.TickCount - lastSent) >= StaticMeshDefinitionResendMilliseconds;
+		}
+
 		private static bool ShouldSendStaticMeshDefinition(int meshId)
 		{
 			int now = Environment.TickCount;
@@ -538,6 +547,15 @@ namespace OpenBve
 		private static readonly Dictionary<ObjectState, int> StaticInstanceIds =
 			new Dictionary<ObjectState, int>();
 		private static int NextStaticInstanceId = 0;
+
+		private sealed class StaticLifecycleState
+		{
+			public StaticObject Prototype;
+			public double[] Transform;
+			public int Blend;
+		}
+		private static readonly Dictionary<ObjectState, StaticLifecycleState> StaticLifecycle =
+			new Dictionary<ObjectState, StaticLifecycleState>();
 		private static readonly Dictionary<ObjectState, int> DynamicInstanceIds =
 			new Dictionary<ObjectState, int>();
 		private static int NextDynamicInstanceId = 1000000;
@@ -852,6 +870,15 @@ namespace OpenBve
 		{
 			get; set;
 		}
+
+			[DataMember(Name = "lifecycleCreatedInstanceIds", EmitDefaultValue = false)]
+			public List<int> LifecycleCreatedInstanceIds { get; set; }
+			[DataMember(Name = "lifecycleUpdatedInstanceIds", EmitDefaultValue = false)]
+			public List<int> LifecycleUpdatedInstanceIds { get; set; }
+			[DataMember(Name = "lifecycleRemovedInstanceIds", EmitDefaultValue = false)]
+			public List<int> LifecycleRemovedInstanceIds { get; set; }
+			[DataMember(Name = "snapshotMode", EmitDefaultValue = false)]
+			public string SnapshotMode { get; set; }
 		}
 
 		[DataContract]
@@ -1394,6 +1421,7 @@ namespace OpenBve
 			// Only these touch live renderer objects and textures.
 			bool needsGameThread = request != null && request.Type != null &&
 				(request.Type.EndsWith("ObjectSnapshot", StringComparison.Ordinal) ||
+				 request.Type == "getStaticObjectStateUpdates" ||
 				 request.Type == "getTexture" || request.Type == "ping");
 
 			if (!needsGameThread)
@@ -1570,6 +1598,7 @@ namespace OpenBve
 							bool measureSnapshot =
 								request != null &&
 								(request.Type == "getStaticObjectSnapshot" ||
+								 request.Type == "getStaticObjectStateUpdates" ||
 								 request.Type == "getTrainObjectSnapshot" ||
 								 request.Type == "getDynamicObjectSnapshot" ||
 								 request.Type == "getCabObjectSnapshot" ||
@@ -1733,6 +1762,40 @@ namespace OpenBve
 				};
 			}
 
+			if (request.Type == "getStaticObjectStateUpdates")
+			{
+				if (Program.Renderer == null)
+					return new IpcResponse { Type = "staticObjectDelta", Status = "unavailable", SessionId = CurrentSessionId };
+				var visibleStates = Program.Renderer.StaticObjectStates.Where(state => state != null && Program.Renderer.VisibleObjects.Objects.ContainsKey(state)).ToList();
+				var visibleSet = new HashSet<ObjectState>(visibleStates);
+				var changedStates = new List<ObjectState>();
+				foreach (ObjectState state in visibleStates)
+				{
+					bool hasId = StaticInstanceIds.TryGetValue(state, out int id);
+					bool changed = !hasId || !StaticLifecycle.TryGetValue(state, out StaticLifecycleState previous) || StaticLifecycleChanged(state, previous);
+					bool resend = !SentStatic.TryGetValue(state, out var sent) ||
+						sent.Key != (int)state.DaytimeNighttimeBlend ||
+						unchecked(Environment.TickCount - sent.Value) >= 10000 + (hasId ? id : 0) % 50 * 100;
+					if (changed || resend)
+						changedStates.Add(state);
+				}
+				foreach (ObjectState state in changedStates) SentStatic.Remove(state);
+				// New objects first, so periodic resends cannot use up the build time before them.
+				changedStates = changedStates.OrderBy(state => StaticLifecycle.ContainsKey(state)).ToList();
+				StaticObjectSnapshot delta = BuildObjectSnapshot(changedStates, true, null, StaticInstanceIds, StaticUpdateBuildBudgetMilliseconds);
+				delta.Type = "staticObjectDelta";
+				delta.SnapshotMode = "delta";
+				delta.Environment = BuildEnvironment();
+				foreach (ObjectState gone in StaticLifecycle.Keys.Where(state => !visibleSet.Contains(state)).ToList())
+				{
+					if (delta.LifecycleRemovedInstanceIds == null) delta.LifecycleRemovedInstanceIds = new List<int>();
+					if (StaticInstanceIds.TryGetValue(gone, out int goneId)) delta.LifecycleRemovedInstanceIds.Add(goneId);
+					StaticLifecycle.Remove(gone);
+					SentStatic.Remove(gone);
+				}
+				return new IpcResponse { Type = "staticObjectDelta", Status = "ok", SessionId = CurrentSessionId, StaticObjects = delta };
+			}
+
 			if (request.Type == "getStaticObjectSnapshot")
 			{
 				LiveStatic.Clear();
@@ -1746,6 +1809,19 @@ namespace OpenBve
 				if (scenery != null)
 				{
 					scenery.Environment = BuildEnvironment();
+				}
+
+				// Emit lifecycle removals while retaining stable IDs for returning objects.
+				foreach (ObjectState gone in StaticLifecycle.Keys.Where(state => !LiveStatic.Contains(state)).ToList())
+				{
+					if (scenery != null)
+					{
+						if (scenery.LifecycleRemovedInstanceIds == null)
+							scenery.LifecycleRemovedInstanceIds = new List<int>();
+						if (StaticInstanceIds.TryGetValue(gone, out int goneId))
+							scenery.LifecycleRemovedInstanceIds.Add(goneId);
+					}
+					StaticLifecycle.Remove(gone);
 				}
 
 				// Forget objects that have gone, so they are sent again if they return.
@@ -3193,12 +3269,56 @@ namespace OpenBve
 				}
 			}
 		}
+		private static bool StaticLifecycleChanged(ObjectState state, StaticLifecycleState previous)
+		{
+			if (!ReferenceEquals(previous.Prototype, state.Prototype) ||
+				previous.Blend != (int)state.DaytimeNighttimeBlend ||
+				previous.Transform == null || previous.Transform.Length < 18)
+			{
+				return true;
+			}
+
+			var m = state.ModelMatrix;
+			double[] old = previous.Transform;
+			return old[0] != m.Row0.X || old[1] != m.Row0.Y || old[2] != m.Row0.Z || old[3] != m.Row0.W ||
+				old[4] != m.Row1.X || old[5] != m.Row1.Y || old[6] != m.Row1.Z || old[7] != m.Row1.W ||
+				old[8] != m.Row2.X || old[9] != m.Row2.Y || old[10] != m.Row2.Z || old[11] != m.Row2.W ||
+				old[12] != m.Row3.X || old[13] != m.Row3.Y || old[14] != m.Row3.Z || old[15] != m.Row3.W ||
+				old[16] != state.TextureTranslation.Row3.X || old[17] != state.TextureTranslation.Row3.Y;
+		}
+
+		private static void TrackStaticLifecycle(ObjectState state, int instanceId, StaticObjectSnapshot snapshot)
+		{
+			var m = state.ModelMatrix;
+			double[] transform =
+			{
+				m.Row0.X, m.Row0.Y, m.Row0.Z, m.Row0.W,
+				m.Row1.X, m.Row1.Y, m.Row1.Z, m.Row1.W,
+				m.Row2.X, m.Row2.Y, m.Row2.Z, m.Row2.W,
+				m.Row3.X, m.Row3.Y, m.Row3.Z, m.Row3.W,
+				state.TextureTranslation.Row3.X, state.TextureTranslation.Row3.Y
+			};
+			int blend = (int)state.DaytimeNighttimeBlend;
+			if (snapshot.LifecycleCreatedInstanceIds == null)
+				snapshot.LifecycleCreatedInstanceIds = new List<int>();
+			if (snapshot.LifecycleUpdatedInstanceIds == null)
+				snapshot.LifecycleUpdatedInstanceIds = new List<int>();
+			if (!StaticLifecycle.TryGetValue(state, out StaticLifecycleState previous))
+				snapshot.LifecycleCreatedInstanceIds.Add(instanceId);
+			else if (!ReferenceEquals(previous.Prototype, state.Prototype) ||
+				previous.Blend != blend || !transform.SequenceEqual(previous.Transform))
+				snapshot.LifecycleUpdatedInstanceIds.Add(instanceId);
+			StaticLifecycle[state] = new StaticLifecycleState { Prototype = state.Prototype, Transform = transform, Blend = blend };
+		}
+
 		private static StaticObjectSnapshot BuildObjectSnapshot(
 	IEnumerable<ObjectState> states,
 	bool onlyVisible,
 	HashSet<ObjectState> interiorObjects = null,
-			Dictionary<ObjectState, int> stableInstanceIds = null)
+			Dictionary<ObjectState, int> stableInstanceIds = null,
+			double buildBudgetMilliseconds = 0)
 		{
+			var buildClock = System.Diagnostics.Stopwatch.StartNew();
 			var result = new StaticObjectSnapshot
 			{
 				Type = "staticObjectSnapshot",
@@ -3298,12 +3418,22 @@ namespace OpenBve
 
 				if (ReferenceEquals(stableInstanceIds, StaticInstanceIds))
 				{
+					// Out of time: leave objects that need a mesh built for the next update.
+					// They are not marked as sent, so they are picked up again.
+					if (buildBudgetMilliseconds > 0 &&
+						buildClock.Elapsed.TotalMilliseconds >= buildBudgetMilliseconds &&
+						NeedsStaticMeshDefinition(state.Prototype))
+					{
+						continue;
+					}
+
 					if (result.ActiveInstanceIds == null)
 					{
 						result.ActiveInstanceIds = new List<int>();
 					}
 					result.ActiveInstanceIds.Add(currentInstanceId);
 					LiveStatic.Add(state);
+					TrackStaticLifecycle(state, currentInstanceId, result);
 
 					// Retry visible instances periodically because a failed pipe write happens after this state is marked sent.
 					int blend = (int)state.DaytimeNighttimeBlend;
@@ -3353,7 +3483,16 @@ namespace OpenBve
 					}
 					else
 					{
+						var definitionClock = System.Diagnostics.Stopwatch.StartNew();
 						result.MeshDefinitions.Add(BuildTFOMeshDefinition(prototype, meshId));
+						if (definitionClock.Elapsed.TotalMilliseconds >= 200.0)
+						{
+							LogTFOIpc("Slow mesh definition | MeshId=" + meshId +
+								" | Vertices=" + prototype.Mesh.Vertices.Length +
+								" | Faces=" + prototype.Mesh.Faces.Length +
+								" | Materials=" + prototype.Mesh.Materials.Length +
+								" | ElapsedMs=" + definitionClock.Elapsed.TotalMilliseconds.ToString("F1"));
+						}
 					}
 				}
 
@@ -3521,6 +3660,7 @@ namespace OpenBve
 			TFOPendingTextureCounts.Clear();
 			StaticInstanceIds.Clear();
 			NextStaticInstanceId = 0;
+			StaticLifecycle.Clear();
 			DynamicInstanceIds.Clear();
 			NextDynamicInstanceId = 1000000;
 			TrainInstanceIds.Clear();
