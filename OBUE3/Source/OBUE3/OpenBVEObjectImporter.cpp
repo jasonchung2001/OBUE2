@@ -1833,6 +1833,7 @@ void AOpenBVEObjectImporter::ClearImportedObjects()
     DynamicInstanceGroups.Reset();
     DynamicInstanceLocations.Reset();
     DynamicStaticMeshesById.Reset();
+    FailedDynamicStaticMeshIds.Reset();
 
     for (const TObjectPtr<UProceduralMeshComponent>& Component : ImportedComponents)
     {
@@ -1911,6 +1912,7 @@ void AOpenBVEObjectImporter::ClearImportedObjects()
     DynamicInstanceLocations.Reset();
     DynamicInstanceGroups.Reset();
     DynamicStaticMeshesById.Reset();
+    FailedDynamicStaticMeshIds.Reset();
     DynamicInstanceMeshIds.Reset();
     TrainInstanceMeshIds.Reset();
     ImportedTrainInteriorComponents.Reset();
@@ -2257,6 +2259,10 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
     {
         Snapshot = Root;
     }
+
+    FString SnapshotMode;
+    const bool bIncrementalStaticSnapshot = !bTrainSnapshot && !bDynamicSnapshot && !bCabSnapshot &&
+        Snapshot->TryGetStringField(TEXT("snapshotMode"), SnapshotMode) && SnapshotMode.Equals(TEXT("delta"), ESearchCase::IgnoreCase);
 
     // Apply time-sensitive environment state immediately after JSON parsing,
     // before geometry or texture readiness can hold this snapshot for many frames.
@@ -2784,6 +2790,11 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
     int32 NewProceduralComponents = 0;
     int32 CreatedMeshSections = 0;
     int32 MaterialSectionsProcessed = 0;
+
+    // Building a static mesh is slow, so new dynamic meshes are spread over frames.
+    constexpr double DynamicMeshBuildBudgetSeconds = 0.012;
+    double DynamicMeshBuildStartSeconds = 0.0;
+    bool bDynamicMeshBuildDeferred = false;
 
     for (const TSharedPtr<FJsonValue>& InstanceValue : *InstanceArray)
     {
@@ -3416,6 +3427,23 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
         const bool bBuildDynamicStaticMesh = bDynamicSnapshot &&
             !IsValid(DynamicStaticMeshesById.FindRef(CurrentMeshId).Get());
+        if (bBuildDynamicStaticMesh)
+        {
+            if (FailedDynamicStaticMeshIds.Contains(CurrentMeshId))
+            {
+                continue;
+            }
+            const double BuildNow = FPlatformTime::Seconds();
+            if (DynamicMeshBuildStartSeconds == 0.0)
+            {
+                DynamicMeshBuildStartSeconds = BuildNow;
+            }
+            else if (BuildNow - DynamicMeshBuildStartSeconds >= DynamicMeshBuildBudgetSeconds)
+            {
+                bDynamicMeshBuildDeferred = true;
+                continue;
+            }
+        }
         UProceduralMeshComponent* ProcMesh = nullptr;
         if (!bDynamicSnapshot || bBuildDynamicStaticMesh)
         {
@@ -4053,6 +4081,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                 if (MeshDescription.Polygons().Num() == 0)
                 {
                     UE_LOG(LogTemp, Error, TEXT("[OpenBVE Dynamic Instancing] Mesh %d produced an empty MeshDescription."), CurrentMeshId);
+                    FailedDynamicStaticMeshIds.Add(CurrentMeshId);
                     ProcMesh->DestroyComponent();
                     continue;
                 }
@@ -4107,6 +4136,7 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                 if (!DynamicStaticMesh->BuildFromMeshDescriptions(Descriptions, BuildParams))
                 {
                     UE_LOG(LogTemp, Error, TEXT("[OpenBVE Dynamic Instancing] Failed to build runtime static mesh %d."), CurrentMeshId);
+                    FailedDynamicStaticMeshIds.Add(CurrentMeshId);
                     ProcMesh->DestroyComponent();
                     continue;
                 }
@@ -4779,8 +4809,24 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         AppliedTextureShift.Add(Component, Offset);
     }
 
+    // Not finished: keep this snapshot active and carry on next frame.
+    if (bDynamicMeshBuildDeferred)
+    {
+        return;
+    }
+
     TArray<int32> RemovedInstanceIds;
-    if (bDynamicSnapshot)
+    if (bIncrementalStaticSnapshot)
+    {
+        const TArray<TSharedPtr<FJsonValue>>* LifecycleRemovedIds = nullptr;
+        if (Snapshot->TryGetArrayField(TEXT("lifecycleRemovedInstanceIds"), LifecycleRemovedIds) && LifecycleRemovedIds)
+        {
+            for (const TSharedPtr<FJsonValue>& RemovedValue : *LifecycleRemovedIds)
+                if (RemovedValue.IsValid() && RemovedValue->Type == EJson::Number)
+                    RemovedInstanceIds.AddUnique(static_cast<int32>(RemovedValue->AsNumber()));
+        }
+    }
+    else if (bDynamicSnapshot)
     {
         for (const TPair<int32, FDynamicInstanceLocation>& Pair : DynamicInstanceLocations)
             if (!SnapshotInstanceIds.Contains(Pair.Key)) RemovedInstanceIds.Add(Pair.Key);
@@ -4805,12 +4851,15 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         MinDayNightBlend,
         MaxDayNightBlend
     );
-    for (const TPair<int32, TObjectPtr<UProceduralMeshComponent>>& Pair
-        : TargetComponentsByInstanceId)
+    if (!bIncrementalStaticSnapshot)
     {
-        if ((bCabSnapshot && Pair.Key >= 2000000 && !SnapshotInstanceIds.Contains(Pair.Key)) || (!bCabSnapshot && bTrainSnapshot && Pair.Key < 2000000 && !SnapshotInstanceIds.Contains(Pair.Key)) || (!bTrainSnapshot && !bCabSnapshot && !SnapshotInstanceIds.Contains(Pair.Key)))
+        for (const TPair<int32, TObjectPtr<UProceduralMeshComponent>>& Pair
+            : TargetComponentsByInstanceId)
         {
-            RemovedInstanceIds.Add(Pair.Key);
+            if ((bCabSnapshot && Pair.Key >= 2000000 && !SnapshotInstanceIds.Contains(Pair.Key)) || (!bCabSnapshot && bTrainSnapshot && Pair.Key < 2000000 && !SnapshotInstanceIds.Contains(Pair.Key)) || (!bTrainSnapshot && !bCabSnapshot && !SnapshotInstanceIds.Contains(Pair.Key)))
+            {
+                RemovedInstanceIds.Add(Pair.Key);
+            }
         }
     }
 
