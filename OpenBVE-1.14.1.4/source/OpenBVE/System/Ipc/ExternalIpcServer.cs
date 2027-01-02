@@ -2593,9 +2593,50 @@ namespace OpenBve
 				}
 			}
 
-			// A texture OpenBVE has not drawn yet (e.g. behind the camera) has no size.
-			// Decode it here: the mesh definition naming it is only sent once.
 			Texture key = texture;
+
+			// For an unmodified file-backed texture, export its source path before
+			// asking OpenBVE to decode it. Texture.Size can be zero for textures
+			// that have not yet been rendered; Unreal can obtain the dimensions
+			// while decoding the source file on its own background worker.
+			if (!forcePixelExport && key.Origin is PathOrigin directOrigin)
+			{
+				TextureParameters directParameters = directOrigin.Parameters;
+				if (directParameters == null ||
+					(directParameters.ClipRegion == null &&
+					 directParameters.TransparentColor == null &&
+					 directParameters.TransparencyTexture == null &&
+					 !directParameters.FirstColorTransparent))
+				{
+					lock (TextureLock)
+					{
+						string textureId = "texture_" + CurrentSessionId + "_" + NextTextureId++;
+						var data = new TextureExportData
+						{
+							TextureId = textureId,
+							Width = (int)key.Size.X,
+							Height = (int)key.Size.Y,
+							PixelFormat = "RGBA8",
+							TexturePath = directOrigin.Path,
+							PixelsBase64 = null,
+							SourceTexture = key,
+							CurrentFrame = frame,
+							TotalFrames = Math.Max(1, key.TotalFrames),
+							FrameInterval = key.FrameInterval,
+						};
+						ExportedTextures.Add(textureId, data);
+						if (!TextureFrameIds.TryGetValue(key, out Dictionary<int, string> frameIds))
+						{
+							frameIds = new Dictionary<int, string>();
+							TextureFrameIds.Add(key, frameIds);
+						}
+						frameIds[frame] = textureId;
+						return textureId;
+					}
+				}
+			}
+
+			// Processed/generated textures still need OpenBVE's pixel pipeline.
 			bool decodedHere = false;
 			var decodeClock = System.Diagnostics.Stopwatch.StartNew();
 			if ((texture.Size.X <= 0 || texture.Size.Y <= 0) && texture.Origin != null &&
@@ -2633,60 +2674,6 @@ namespace OpenBve
 
 
 				string texturePath = null;
-
-
-				PathOrigin directpathOrigin = key.Origin as PathOrigin;
-
-				if (directpathOrigin != null)
-				{
-					TextureParameters parameters = directpathOrigin.Parameters;
-
-					if (parameters == null ||
-						(parameters.ClipRegion == null &&
-						 parameters.TransparentColor == null &&
-						 parameters.TransparencyTexture == null &&
-						 !parameters.FirstColorTransparent))
-					{
-						texturePath = directpathOrigin.Path;
-					}
-				}
-				// Fast path: export the original file reference without
-				// decoding or converting its pixels in OpenBVE.
-				if (!forcePixelExport && !string.IsNullOrEmpty(texturePath))
-				{
-					lock (TextureLock)
-					{
-						string textureId = "texture_" + CurrentSessionId + "_" + NextTextureId++;
-
-						var data = new TextureExportData
-						{
-							TextureId = textureId,
-							Width = width,
-							Height = height,
-							PixelFormat = "RGBA8",
-							TexturePath = texturePath,
-							PixelsBase64 = null,
-							SourceTexture = key,
-							CurrentFrame = frame,
-							TotalFrames = Math.Max(1, texture.TotalFrames),
-							FrameInterval = texture.FrameInterval,
-						};
-
-						ExportedTextures.Add(textureId, data);
-
-						Dictionary<int, string> frameIds;
-
-						if (!TextureFrameIds.TryGetValue(key, out frameIds))
-						{
-							frameIds = new Dictionary<int, string>();
-							TextureFrameIds.Add(key, frameIds);
-						}
-
-						frameIds[frame] = textureId;
-
-						return textureId;
-					}
-				}
 
 
 				int pixelCount = checked(width * height);
