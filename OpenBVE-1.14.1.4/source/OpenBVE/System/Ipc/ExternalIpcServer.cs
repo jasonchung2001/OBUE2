@@ -1385,6 +1385,7 @@ namespace OpenBve
 					continue;
 				}
 
+				long handlerAllocatedBefore = GC.GetAllocatedBytesForCurrentThread();
 				var handlerTimer = System.Diagnostics.Stopwatch.StartNew();
 				try
 				{
@@ -1401,6 +1402,7 @@ namespace OpenBve
 				finally
 				{
 					handlerTimer.Stop();
+					long handlerAllocatedBytes = GC.GetAllocatedBytesForCurrentThread() - handlerAllocatedBefore;
 					if (job.Request != null && (job.Request.Type == "getTFOObjectSnapshot" ||
 						handlerTimer.Elapsed.TotalMilliseconds >= 50.0 || queueWaitMs >= 50.0))
 					{
@@ -1408,6 +1410,7 @@ namespace OpenBve
 							" | Seq=" + job.Sequence +
 							" | QueueWaitMs=" + queueWaitMs.ToString("F1") +
 							" | HandlerMs=" + handlerTimer.Elapsed.TotalMilliseconds.ToString("F1") +
+							" | HandlerAllocatedKB=" + (handlerAllocatedBytes / 1024.0).ToString("F1") +
 							" | QueueDepthAtEnqueue=" + job.QueueDepthAtEnqueue +
 							" | QueueDepthAtDequeue=" + MainThreadJobs.Count);
 					}
@@ -1588,6 +1591,7 @@ namespace OpenBve
 						while (running && pipe.IsConnected &&
 							   (line = reader.ReadLine()) != null)
 						{
+							long requestAllocatedBefore = GC.GetAllocatedBytesForCurrentThread();
 							System.Diagnostics.Stopwatch deserializeTimer =
 	System.Diagnostics.Stopwatch.StartNew();
 
@@ -1611,36 +1615,42 @@ namespace OpenBve
 
 							double handleMs = handleTimer.Elapsed.TotalMilliseconds;
 
-							System.Diagnostics.Stopwatch serializeTimer =
-								System.Diagnostics.Stopwatch.StartNew();
-
+							var packTimer = System.Diagnostics.Stopwatch.StartNew();
 							PackInstances(response);
-							byte[] responseJson = Serialize(response);
+							packTimer.Stop();
+							double packMs = packTimer.Elapsed.TotalMilliseconds;
 
+							var serializeTimer = System.Diagnostics.Stopwatch.StartNew();
+							byte[] responseJson = Serialize(response);
+							serializeTimer.Stop();
 							double serializeMs = serializeTimer.Elapsed.TotalMilliseconds;
 
 							System.Diagnostics.Stopwatch writeTimer =
 								System.Diagnostics.Stopwatch.StartNew();
-
-
-							// Existing response transmission
-							WriteFrame(pipe, responseJson, response);
-							
-
+							double meshBuildMs;
+							int meshBytes;
+							WriteFrame(pipe, responseJson, response, out meshBuildMs, out meshBytes);
 							double writeMs = writeTimer.Elapsed.TotalMilliseconds;
+							long requestAllocatedBytes = GC.GetAllocatedBytesForCurrentThread() - requestAllocatedBefore;
 
 							if (measureSnapshot)
 							{
+								int staticInstances = response?.StaticObjects?.Instances?.Count ?? 0;
+								int trainInstances = response?.TrainObjects?.Instances?.Count ?? 0;
+								int dynamicInstances = response?.DynamicObjects?.Instances?.Count ?? 0;
+								int meshDefinitions = (response?.StaticObjects?.MeshDefinitions?.Count ?? 0) +
+									(response?.TrainObjects?.MeshDefinitions?.Count ?? 0) +
+									(response?.DynamicObjects?.MeshDefinitions?.Count ?? 0);
 								Console.WriteLine(
-									"[IPC PERF] {0} | Deserialize: {1:F1} ms | " +
-									"Handle/Build: {2:F1} ms | Serialize: {3:F1} ms | " +
-									"Pipe write: {4:F1} ms | JSON: {5} bytes",
-									request.Type,
-									deserializeMs,
-									handleMs,
-									serializeMs,
-									writeMs,
-									responseJson.Length);
+									"[IPC PERF] {0} | DeserializeMs={1:F1} | HandleDispatchMs={2:F1} | " +
+									"PackMs={3:F1} | SerializeMs={4:F1} | MeshBuildMs={5:F1} | " +
+									"WriteMs={6:F1} | JSONBytes={7} | MeshBytes={8} | " +
+									"StaticInstances={9} | TrainInstances={10} | DynamicInstances={11} | " +
+									"MeshDefinitions={12} | WorkerAllocatedKB={13:F1}",
+									request.Type, deserializeMs, handleMs, packMs, serializeMs,
+									meshBuildMs, writeMs, responseJson.Length, meshBytes,
+									staticInstances, trainInstances, dynamicInstances, meshDefinitions,
+									requestAllocatedBytes / 1024.0);
 							}
 						}
 					}
@@ -3754,7 +3764,19 @@ namespace OpenBve
 
 		private static void WriteFrame(Stream stream, byte[] text, IpcResponse response)
 		{
+			double ignoredMeshBuildMs;
+			int ignoredMeshBytes;
+			WriteFrame(stream, text, response, out ignoredMeshBuildMs, out ignoredMeshBytes);
+		}
+
+		private static void WriteFrame(Stream stream, byte[] text, IpcResponse response,
+			out double meshBuildMs, out int meshBytes)
+		{
+			var meshTimer = System.Diagnostics.Stopwatch.StartNew();
 			byte[] meshes = BuildMeshSection(response);
+			meshTimer.Stop();
+			meshBuildMs = meshTimer.Elapsed.TotalMilliseconds;
+			meshBytes = meshes == null ? 0 : meshes.Length;
 			int length = meshes == null ? text.Length : 4 + text.Length + meshes.Length;
 
 			// BinaryWriter writes little-endian. Buffer the small header parts together.
