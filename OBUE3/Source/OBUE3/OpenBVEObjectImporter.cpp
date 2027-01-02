@@ -5194,11 +5194,16 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
 
      
 
+        const bool bHasDimensions = WidthNumber > 0.0 && HeightNumber > 0.0;
+        const bool bCanInferDimensionsFromPath =
+            !TexturePath.IsEmpty() && WidthNumber == 0.0 && HeightNumber == 0.0;
+
         if (TextureId.IsEmpty() ||
-            WidthNumber <= 0.0 ||
-            HeightNumber <= 0.0 ||
+            WidthNumber < 0.0 ||
+            HeightNumber < 0.0 ||
             WidthNumber > MAX_int32 ||
-            HeightNumber > MAX_int32)
+            HeightNumber > MAX_int32 ||
+            (!bHasDimensions && !bCanInferDimensionsFromPath))
         {
             UE_LOG(
                 LogTemp,
@@ -5225,12 +5230,11 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
         const int32 Width = static_cast<int32>(WidthNumber);
         const int32 Height = static_cast<int32>(HeightNumber);
 
-        const int64 ExpectedBytes =
-            static_cast<int64>(Width) *
-            static_cast<int64>(Height) * 4;
+        const int64 ExpectedBytes = bHasDimensions
+            ? static_cast<int64>(Width) * static_cast<int64>(Height) * 4
+            : 0;
 
-        if (ExpectedBytes <= 0 ||
-            ExpectedBytes > MAX_int32)
+        if (bHasDimensions && (ExpectedBytes <= 0 || ExpectedBytes > MAX_int32))
         {
             UE_LOG(
                 LogTemp,
@@ -5303,11 +5307,25 @@ void AOpenBVEObjectImporter::ImportSnapshotFromJson(
                         Prepared.ImageDecodeMs,
                         Prepared.SourceFileBytes);
 
+                    const int64 DirectExpectedBytes =
+                        static_cast<int64>(DirectWidth) *
+                        static_cast<int64>(DirectHeight) * 4;
+                    const bool bDimensionsMatch =
+                        Prepared.Width <= 0 ||
+                        (DirectWidth == Prepared.Width && DirectHeight == Prepared.Height);
+
                     if (bLoadedDirectly &&
-                        DirectWidth == Prepared.Width &&
-                        DirectHeight == Prepared.Height &&
-                        DirectPixels.Num() == ExpectedBytes)
+                        DirectWidth > 0 &&
+                        DirectHeight > 0 &&
+                        bDimensionsMatch &&
+                        DirectExpectedBytes > 0 &&
+                        DirectExpectedBytes <= MAX_int32 &&
+                        DirectPixels.Num() == DirectExpectedBytes)
                     {
+                        // Direct file-backed textures may arrive without dimensions.
+                        // Infer them from the image on this background worker.
+                        Prepared.Width = DirectWidth;
+                        Prepared.Height = DirectHeight;
                         DecodedPixels = MoveTemp(DirectPixels);
                     }
                     else
