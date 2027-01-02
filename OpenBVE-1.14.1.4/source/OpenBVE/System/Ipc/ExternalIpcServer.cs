@@ -108,6 +108,9 @@ namespace OpenBve
 		}
 		// Other trains (AI and Track Following Objects), sampled once per frame.
 		private static readonly Dictionary<CarBase, int> OtherCarKeys = new Dictionary<CarBase, int>();
+		// Cache train/car topology; snapshots are frequent but membership changes are rare.
+		private static readonly List<CarBase> MappedOtherCars = new List<CarBase>();
+		private static readonly List<bool> MappedOtherCarIsTFO = new List<bool>();
 		private static readonly System.Diagnostics.Stopwatch OtherClock = System.Diagnostics.Stopwatch.StartNew();
 		private static double latestOtherTime;
 		private static double[] latestOtherCars = new double[0];
@@ -124,38 +127,66 @@ namespace OpenBve
 				.Where(t => t != null && t.Cars != null && t != TrainManagerBase.PlayerTrain);
 		}
 
-		private static void RefreshOtherTrainObjectMaps(IEnumerable<ObjectState> visibleDynamicObjects = null)
+		private static bool OtherTrainObjectMapsMatch(HashSet<TrainBase> tfoTrains)
 		{
-			TrainObjectCar.Clear();
-			OtherStaticParts.Clear();
-			TFOObjectCar.Clear();
-			TFOStaticParts.Clear();
-			var manager = Program.TrainManager;
-			var tfoTrains = manager == null ? new HashSet<TrainBase>() : new HashSet<TrainBase>(manager.TFOs.OfType<TrainBase>());
-			foreach (var train in OtherTrains())
+			int index = 0;
+			foreach (TrainBase train in OtherTrains())
 			{
 				bool isTFO = tfoTrains.Contains(train);
-				foreach (var car in train.Cars)
+				foreach (CarBase car in train.Cars)
 				{
 					if (car == null) continue;
-					var parts = new List<ObjectState>();
-					var unused = new HashSet<ObjectState>();
-					AddCarSectionObjects(parts, unused, car, CarSectionType.Exterior, false);
-					AddRunningGear(parts, car);
-					int key = OtherCarKey(car);
-					foreach (var part in parts)
+					if (index >= MappedOtherCars.Count ||
+						!ReferenceEquals(MappedOtherCars[index], car) ||
+						MappedOtherCarIsTFO[index] != isTFO)
 					{
-						TrainObjectCar[part] = key;
-						if (isTFO) TFOObjectCar[part] = key;
+						return false;
 					}
-					foreach (var element in car.CarSections.Values
-						.SelectMany(x => x.Groups ?? Enumerable.Empty<ElementsGroup>().ToArray())
-						.SelectMany(g => g.Elements ?? new AnimatedObject[0]))
+					index++;
+				}
+			}
+			return index == MappedOtherCars.Count;
+		}
+
+		private static void RefreshOtherTrainObjectMaps(IEnumerable<ObjectState> visibleDynamicObjects = null)
+		{
+			var manager = Program.TrainManager;
+			var tfoTrains = manager == null ? new HashSet<TrainBase>() : new HashSet<TrainBase>(manager.TFOs.OfType<TrainBase>());
+			if (!OtherTrainObjectMapsMatch(tfoTrains))
+			{
+				TrainObjectCar.Clear();
+				OtherStaticParts.Clear();
+				TFOObjectCar.Clear();
+				TFOStaticParts.Clear();
+				MappedOtherCars.Clear();
+				MappedOtherCarIsTFO.Clear();
+				foreach (var train in OtherTrains())
+				{
+					bool isTFO = tfoTrains.Contains(train);
+					foreach (var car in train.Cars)
 					{
-						if (element?.internalObject != null && IsStaticElement(element))
+						if (car == null) continue;
+						MappedOtherCars.Add(car);
+						MappedOtherCarIsTFO.Add(isTFO);
+						var parts = new List<ObjectState>();
+						var unused = new HashSet<ObjectState>();
+						AddCarSectionObjects(parts, unused, car, CarSectionType.Exterior, false);
+						AddRunningGear(parts, car);
+						int key = OtherCarKey(car);
+						foreach (var part in parts)
 						{
-							OtherStaticParts.Add(element.internalObject);
-							if (isTFO) TFOStaticParts.Add(element.internalObject);
+							TrainObjectCar[part] = key;
+							if (isTFO) TFOObjectCar[part] = key;
+						}
+						foreach (var element in car.CarSections.Values
+							.SelectMany(x => x.Groups ?? Enumerable.Empty<ElementsGroup>().ToArray())
+							.SelectMany(g => g.Elements ?? new AnimatedObject[0]))
+						{
+							if (element?.internalObject != null && IsStaticElement(element))
+							{
+								OtherStaticParts.Add(element.internalObject);
+								if (isTFO) TFOStaticParts.Add(element.internalObject);
+							}
 						}
 					}
 				}
