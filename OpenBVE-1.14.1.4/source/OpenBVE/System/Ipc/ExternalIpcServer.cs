@@ -3683,8 +3683,7 @@ namespace OpenBve
 
 		private static T Deserialize<T>(string json)
 		{
-			DataContractJsonSerializer serializer =
-				new DataContractJsonSerializer(typeof(T));
+			DataContractJsonSerializer serializer = SerializerCache<T>.Get();
 
 			using (MemoryStream stream =
 				new MemoryStream(Encoding.UTF8.GetBytes(json)))
@@ -3841,13 +3840,31 @@ namespace OpenBve
 
 		private static byte[] Serialize<T>(T value)
 		{
-			DataContractJsonSerializer serializer =
-				new DataContractJsonSerializer(typeof(T));
+			DataContractJsonSerializer serializer = SerializerCache<T>.Get();
 
 			using (MemoryStream stream = new MemoryStream())
 			{
 				serializer.WriteObject(stream, value);
 				return stream.ToArray();
+			}
+		}
+
+		// IPC requests and responses are processed on several dedicated threads.
+		// Keep one serializer per type per thread rather than sharing an instance
+		// across threads, as DataContractJsonSerializer is not guaranteed thread-safe.
+		private static class SerializerCache<T>
+		{
+			[ThreadStatic]
+			private static DataContractJsonSerializer serializer;
+
+			internal static DataContractJsonSerializer Get()
+			{
+				if (serializer == null)
+				{
+					serializer = new DataContractJsonSerializer(typeof(T));
+				}
+
+				return serializer;
 			}
 		}
 
