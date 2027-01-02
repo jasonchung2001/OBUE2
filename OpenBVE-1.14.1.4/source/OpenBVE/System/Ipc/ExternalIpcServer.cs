@@ -1615,6 +1615,13 @@ namespace OpenBve
 
 							double handleMs = handleTimer.Elapsed.TotalMilliseconds;
 
+							int staticInstances = response?.StaticObjects?.Instances?.Count ?? 0;
+							int trainInstances = response?.TrainObjects?.Instances?.Count ?? 0;
+							int dynamicInstances = response?.DynamicObjects?.Instances?.Count ?? 0;
+							int meshDefinitions = (response?.StaticObjects?.MeshDefinitions?.Count ?? 0) +
+								(response?.TrainObjects?.MeshDefinitions?.Count ?? 0) +
+								(response?.DynamicObjects?.MeshDefinitions?.Count ?? 0);
+
 							var packTimer = System.Diagnostics.Stopwatch.StartNew();
 							PackInstances(response);
 							packTimer.Stop();
@@ -1635,12 +1642,6 @@ namespace OpenBve
 
 							if (measureSnapshot)
 							{
-								int staticInstances = response?.StaticObjects?.Instances?.Count ?? 0;
-								int trainInstances = response?.TrainObjects?.Instances?.Count ?? 0;
-								int dynamicInstances = response?.DynamicObjects?.Instances?.Count ?? 0;
-								int meshDefinitions = (response?.StaticObjects?.MeshDefinitions?.Count ?? 0) +
-									(response?.TrainObjects?.MeshDefinitions?.Count ?? 0) +
-									(response?.DynamicObjects?.MeshDefinitions?.Count ?? 0);
 								Console.WriteLine(
 									"[IPC PERF] {0} | DeserializeMs={1:F1} | HandleDispatchMs={2:F1} | " +
 									"PackMs={3:F1} | SerializeMs={4:F1} | MeshBuildMs={5:F1} | " +
