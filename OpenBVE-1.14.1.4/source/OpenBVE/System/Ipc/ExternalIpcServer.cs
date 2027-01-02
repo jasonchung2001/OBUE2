@@ -517,6 +517,15 @@ namespace OpenBve
 			new Dictionary<int, int>();
 		private const int StaticMeshDefinitionResendMilliseconds = 10000;
 
+		private const double StaticUpdateBuildBudgetMilliseconds = 20.0;
+
+		private static bool NeedsStaticMeshDefinition(StaticObject prototype)
+		{
+			return !MeshIds.TryGetValue(prototype, out int meshId) ||
+				!SentStaticMeshDefinitionTicks.TryGetValue(meshId, out int lastSent) ||
+				unchecked(Environment.TickCount - lastSent) >= StaticMeshDefinitionResendMilliseconds;
+		}
+
 		private static bool ShouldSendStaticMeshDefinition(int meshId)
 		{
 			int now = Environment.TickCount;
@@ -1412,6 +1421,7 @@ namespace OpenBve
 			// Only these touch live renderer objects and textures.
 			bool needsGameThread = request != null && request.Type != null &&
 				(request.Type.EndsWith("ObjectSnapshot", StringComparison.Ordinal) ||
+				 request.Type == "getStaticObjectStateUpdates" ||
 				 request.Type == "getTexture" || request.Type == "ping");
 
 			if (!needsGameThread)
@@ -1605,7 +1615,7 @@ namespace OpenBve
 								System.Diagnostics.Stopwatch.StartNew();
 
 							PackInstances(response);
-							string responseJson = Serialize(response);
+							byte[] responseJson = Serialize(response);
 
 							double serializeMs = serializeTimer.Elapsed.TotalMilliseconds;
 
@@ -1624,7 +1634,7 @@ namespace OpenBve
 								Console.WriteLine(
 									"[IPC PERF] {0} | Deserialize: {1:F1} ms | " +
 									"Handle/Build: {2:F1} ms | Serialize: {3:F1} ms | " +
-									"Pipe write: {4:F1} ms | JSON: {5} characters",
+									"Pipe write: {4:F1} ms | JSON: {5} bytes",
 									request.Type,
 									deserializeMs,
 									handleMs,
@@ -1770,7 +1780,9 @@ namespace OpenBve
 						changedStates.Add(state);
 				}
 				foreach (ObjectState state in changedStates) SentStatic.Remove(state);
-				StaticObjectSnapshot delta = BuildObjectSnapshot(changedStates, true, null, StaticInstanceIds);
+				// New objects first, so periodic resends cannot use up the build time before them.
+				changedStates = changedStates.OrderBy(state => StaticLifecycle.ContainsKey(state)).ToList();
+				StaticObjectSnapshot delta = BuildObjectSnapshot(changedStates, true, null, StaticInstanceIds, StaticUpdateBuildBudgetMilliseconds);
 				delta.Type = "staticObjectDelta";
 				delta.SnapshotMode = "delta";
 				delta.Environment = BuildEnvironment();
@@ -3303,8 +3315,10 @@ namespace OpenBve
 	IEnumerable<ObjectState> states,
 	bool onlyVisible,
 	HashSet<ObjectState> interiorObjects = null,
-			Dictionary<ObjectState, int> stableInstanceIds = null)
+			Dictionary<ObjectState, int> stableInstanceIds = null,
+			double buildBudgetMilliseconds = 0)
 		{
+			var buildClock = System.Diagnostics.Stopwatch.StartNew();
 			var result = new StaticObjectSnapshot
 			{
 				Type = "staticObjectSnapshot",
@@ -3404,6 +3418,15 @@ namespace OpenBve
 
 				if (ReferenceEquals(stableInstanceIds, StaticInstanceIds))
 				{
+					// Out of time: leave objects that need a mesh built for the next update.
+					// They are not marked as sent, so they are picked up again.
+					if (buildBudgetMilliseconds > 0 &&
+						buildClock.Elapsed.TotalMilliseconds >= buildBudgetMilliseconds &&
+						NeedsStaticMeshDefinition(state.Prototype))
+					{
+						continue;
+					}
+
 					if (result.ActiveInstanceIds == null)
 					{
 						result.ActiveInstanceIds = new List<int>();
@@ -3460,7 +3483,16 @@ namespace OpenBve
 					}
 					else
 					{
+						var definitionClock = System.Diagnostics.Stopwatch.StartNew();
 						result.MeshDefinitions.Add(BuildTFOMeshDefinition(prototype, meshId));
+						if (definitionClock.Elapsed.TotalMilliseconds >= 200.0)
+						{
+							LogTFOIpc("Slow mesh definition | MeshId=" + meshId +
+								" | Vertices=" + prototype.Mesh.Vertices.Length +
+								" | Faces=" + prototype.Mesh.Faces.Length +
+								" | Materials=" + prototype.Mesh.Materials.Length +
+								" | ElapsedMs=" + definitionClock.Elapsed.TotalMilliseconds.ToString("F1"));
+						}
 					}
 				}
 
@@ -3721,9 +3753,8 @@ namespace OpenBve
 			}
 		}
 
-		private static void WriteFrame(Stream stream, string json, IpcResponse response)
+		private static void WriteFrame(Stream stream, byte[] text, IpcResponse response)
 		{
-			byte[] text = Encoding.UTF8.GetBytes(json);
 			byte[] meshes = BuildMeshSection(response);
 			int length = meshes == null ? text.Length : 4 + text.Length + meshes.Length;
 
@@ -3808,7 +3839,7 @@ namespace OpenBve
 			return stream.ToArray();
 		}
 
-		private static string Serialize<T>(T value)
+		private static byte[] Serialize<T>(T value)
 		{
 			DataContractJsonSerializer serializer =
 				new DataContractJsonSerializer(typeof(T));
@@ -3816,7 +3847,7 @@ namespace OpenBve
 			using (MemoryStream stream = new MemoryStream())
 			{
 				serializer.WriteObject(stream, value);
-				return Encoding.UTF8.GetString(stream.ToArray());
+				return stream.ToArray();
 			}
 		}
 
