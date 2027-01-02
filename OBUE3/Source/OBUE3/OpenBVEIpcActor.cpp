@@ -627,7 +627,6 @@ public:
                 // After the initial full scenery snapshot, request compact lifecycle/state
                 // deltas frequently. Geometry is exported only for newly visible instances.
                 if (bInitialSnapshotLoadingComplete.load(std::memory_order_acquire) &&
-                    !bTrainSnapshotDeferred &&
                     !bStaticPending &&
                     FPlatformTime::Seconds() - LastStaticRefresh >= 0.10)
                 {
