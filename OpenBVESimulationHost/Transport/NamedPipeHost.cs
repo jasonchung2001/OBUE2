@@ -118,7 +118,8 @@ namespace OpenBVESimulationHost.Transport
 
                         if (request?.Type != null &&
     (request.Type.EndsWith("ObjectSnapshot", StringComparison.Ordinal) ||
-     request.Type == "getOtherTrainStates"))
+     request.Type == "getOtherTrainStates" ||
+     request.Type == "getStaticObjectStateUpdates"))
                         {
                             var snapshotTimer = Stopwatch.StartNew();
                             bool isTfoSnapshot = request.Type == "getTFOObjectSnapshot";
